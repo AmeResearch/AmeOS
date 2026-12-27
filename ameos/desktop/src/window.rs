@@ -6,7 +6,17 @@ use crate::{
     scene::{pixel_count, Action, Layout, PowerAction, Scene, Theme},
     status::{self, MixerDevice},
 };
-use std::{error::Error, num::NonZeroU32, process::Command, rc::Rc, time::Instant};
+use std::{
+    error::Error,
+    num::NonZeroU32,
+    process::Command,
+    rc::Rc,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Instant,
+};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition},
@@ -183,7 +193,7 @@ impl Desktop {
                 let app = self.scene.apps.get(idx).cloned();
                 self.scene.close_popups();
                 if let Some(app) = app {
-                    if let Err(error) = launch_desktop_app(&app) {
+                    if let Err(error) = launch_desktop_app(&app, &self.scene.open_terminals) {
                         eprintln!("AmeDE: launch {}: {error}", app.id);
                         self.scene.notify(
                             &app.name,
@@ -196,7 +206,7 @@ impl Desktop {
             }
             Some(Action::Terminal) => {
                 self.scene.close_popups();
-                if let Err(error) = launch_terminal() {
+                if let Err(error) = launch_terminal(&self.scene.open_terminals) {
                     eprintln!("AmeDE: terminal: {error}");
                     self.scene.notify(
                         "Терминал",
@@ -612,7 +622,7 @@ fn run_system_power(action: PowerAction) -> std::io::Result<()> {
     }
 }
 
-fn launch_desktop_app(app: &DesktopApp) -> std::io::Result<()> {
+fn launch_desktop_app(app: &DesktopApp, open_terminals: &Arc<AtomicUsize>) -> std::io::Result<()> {
     let Some((program, args)) = app.exec.split_first() else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -627,7 +637,9 @@ fn launch_desktop_app(app: &DesktopApp) -> std::io::Result<()> {
         } else {
             "xterm"
         };
-        let terminal = std::env::var_os("AMEDE_TERMINAL").unwrap_or_else(|| default.into());
+        let terminal = std::env::var_os("AMEDE_TERMINAL")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| default.into());
         let mut cmd = Command::new(terminal);
         if cfg!(windows) {
             cmd.arg("/C").arg(program).args(args);
@@ -642,13 +654,22 @@ fn launch_desktop_app(app: &DesktopApp) -> std::io::Result<()> {
     };
     command.env_remove("AMEDE_LOCK_PASSCODE");
     let mut child = command.spawn()?;
+    let tracked = if app.terminal {
+        open_terminals.fetch_add(1, Ordering::Relaxed);
+        Some(Arc::clone(open_terminals))
+    } else {
+        None
+    };
     std::thread::spawn(move || {
         let _ = child.wait();
+        if let Some(counter) = tracked {
+            counter.fetch_sub(1, Ordering::Relaxed);
+        }
     });
     Ok(())
 }
 
-fn launch_terminal() -> std::io::Result<()> {
+fn launch_terminal(open_terminals: &Arc<AtomicUsize>) -> std::io::Result<()> {
     let default = if cfg!(windows) {
         "cmd.exe"
     } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
@@ -656,7 +677,9 @@ fn launch_terminal() -> std::io::Result<()> {
     } else {
         "xterm"
     };
-    let terminal = std::env::var_os("AMEDE_TERMINAL").unwrap_or_else(|| default.into());
+    let terminal = std::env::var_os("AMEDE_TERMINAL")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default.into());
     let mut command = Command::new(terminal);
     command.env_remove("AMEDE_LOCK_PASSCODE");
     #[cfg(windows)]
@@ -665,8 +688,11 @@ fn launch_terminal() -> std::io::Result<()> {
         command.creation_flags(0x10); // CREATE_NEW_CONSOLE
     }
     let mut child = command.spawn()?;
+    open_terminals.fetch_add(1, Ordering::Relaxed);
+    let counter = Arc::clone(open_terminals);
     std::thread::spawn(move || {
         let _ = child.wait();
+        counter.fetch_sub(1, Ordering::Relaxed);
     });
     Ok(())
 }

@@ -51,7 +51,7 @@ try {
     assert.match(plan.stdout, /ameos-themes \(3 files\)/);
     assert.match(plan.stdout, /ameos-base \(4 files\)/);
     assert.match(plan.stdout, /ameos-loader \(2 files\)/);
-    assert.match(plan.stdout, /ameos-desktop \(10 files\)/);
+    assert.match(plan.stdout, /ameos-desktop \(11 files\)/);
 
     const val = run([script, '--validate']);
     assert.equal(val.status, 0, val.stderr);
