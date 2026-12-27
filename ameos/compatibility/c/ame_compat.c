@@ -29,6 +29,7 @@ struct ame_compat_process {
 #else
     pid_t pid;
 #endif
+    int waited;
 };
 
 static int valid_name(const char *name) {
@@ -248,15 +249,21 @@ ame_compat_status ame_compat_process_wait(
         if (_cwait(&status, process->pid, 0) == -1) {
             return AME_COMPAT_IO_ERROR;
         }
+        process->waited = 1;
         *exit_status = status;
         return AME_COMPAT_OK;
     }
 #else
     {
         int status;
-        if (waitpid(process->pid, &status, 0) < 0) {
+        pid_t rc;
+        do {
+            rc = waitpid(process->pid, &status, 0);
+        } while (rc < 0 && errno == EINTR);
+        if (rc < 0) {
             return AME_COMPAT_IO_ERROR;
         }
+        process->waited = 1;
         *exit_status = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
         return AME_COMPAT_OK;
     }
@@ -267,6 +274,13 @@ ame_compat_status ame_compat_process_close(ame_compat_process *process) {
     if (process == NULL) {
         return AME_COMPAT_INVALID_HANDLE;
     }
+#if !defined(_WIN32)
+    if (!process->waited && process->pid > 0) {
+        int status;
+        while (waitpid(process->pid, &status, WNOHANG) < 0 && errno == EINTR) {
+        }
+    }
+#endif
     free(process);
     return AME_COMPAT_OK;
 }

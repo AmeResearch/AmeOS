@@ -145,7 +145,7 @@ pub fn getenv(name: &str) -> Result<Option<String>, Error> {
         match Status::from_raw(status) {
             Status::NotFound => return Ok(None),
             Status::Ok => {
-                return CStr::from_bytes_with_nul(&buffer)
+                return CStr::from_bytes_until_nul(&buffer)
                     .map_err(|_| Error::InvalidUtf8)?
                     .to_str()
                     .map(str::to_owned)

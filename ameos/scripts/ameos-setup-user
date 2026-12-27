@@ -206,8 +206,16 @@ resolve_user_home() {
     printf '%s' "$home_path"
 }
 
+shell_quote() {
+    # Single-quote a literal argument safely for POSIX sh, csh/tcsh, zsh, and fish.
+    printf "'"
+    printf '%s' "$1" | sed "s/'/'\\\\''/g"
+    printf "'"
+}
+
 # Resolve target user's home directory when configuring another user as root,
-# avoiding FreeBSD `su -m` inheriting root's HOME and XDG_* paths.
+# avoiding FreeBSD `su -m` inheriting root's HOME and XDG_* paths and avoiding
+# shell-specific syntax when root's login shell is csh/tcsh instead of /bin/sh.
 run_as_target() {
     if [ "$target_user" = "$current_user" ]; then
         "$@"
@@ -227,8 +235,17 @@ run_as_target() {
             "$AMEOS_RUN_AS_USER" "$target_user" "$@"
         return $?
     fi
-    su -m "$target_user" -c 'home=$1; user=$2; shift 2; exec env -u XDG_RUNTIME_DIR HOME="$home" USER="$user" LOGNAME="$user" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" "$@"' \
-        -- _ "$target_home" "$target_user" "$@"
+    cmd="exec /usr/bin/env -u XDG_RUNTIME_DIR"
+    cmd="$cmd HOME=$(shell_quote "$target_home")"
+    cmd="$cmd USER=$(shell_quote "$target_user")"
+    cmd="$cmd LOGNAME=$(shell_quote "$target_user")"
+    cmd="$cmd XDG_CONFIG_HOME=$(shell_quote "$target_home/.config")"
+    cmd="$cmd XDG_CACHE_HOME=$(shell_quote "$target_home/.cache")"
+    cmd="$cmd XDG_DATA_HOME=$(shell_quote "$target_home/.local/share")"
+    for arg do
+        cmd="$cmd $(shell_quote "$arg")"
+    done
+    su -m "$target_user" -c "$cmd"
 }
 
 printf 'ameos-setup-user: user=%s theme=%s preset=%s\n' \

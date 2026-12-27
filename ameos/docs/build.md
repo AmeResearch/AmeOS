@@ -35,7 +35,7 @@ Windows/Git Bash поддерживает `--plan` и тесты управля�
 ## Получение исходников
 
 ```sh
-git clone https://github.com/ntych/AmeOS.git
+git clone https://github.com/AmeResearch/AmeOS.git
 cd AmeOS
 git switch <ветка-с-изменениями-AmeOS>
 git status --short

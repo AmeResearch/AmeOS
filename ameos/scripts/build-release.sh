@@ -193,7 +193,7 @@ if [ "$with_packages" = yes ]; then
 	fi
 	cat <<EOF
 Profile: $profile
-Source repository: https://github.com/ntych/AmeOS
+Source repository: https://github.com/AmeResearch/AmeOS
 Pinned FreeBSD base: $base
 Source snapshot: $commit
 Source date epoch: $epoch
@@ -215,7 +215,7 @@ EOF
 else
 	cat <<EOF
 Profile: $profile
-Source repository: https://github.com/ntych/AmeOS
+Source repository: https://github.com/AmeResearch/AmeOS
 Pinned FreeBSD base: $base
 Source snapshot: $commit
 Source date epoch: $epoch

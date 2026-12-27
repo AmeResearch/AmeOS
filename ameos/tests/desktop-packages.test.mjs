@@ -324,7 +324,7 @@ chmod 755 "$target/usr/local/sbin/pkg-static"
   fs.writeFileSync(path.join(overlaySrc, 'etc/os-release'), 'NAME="AmeOS"\nVARIANT="Desktop"\n');
   fs.writeFileSync(path.join(overlaySrc, 'etc/pkg/AmeOS.conf'), 'AmeOS: { enabled: yes }\n');
   fs.writeFileSync(path.join(overlaySrc, 'etc/rc.conf.local'),
-    ': "${hostname:=ameos}"\nosrelease_enable="NO"\nntpd_enable="YES"\nntpd_flags="-g"\nzfs_enable="YES"\nsyslogd_flags="-ss"\nvfs_usermount="YES"\n');
+    ': "${hostname:=ameos}"\nosrelease_enable="NO"\nntpd_enable="YES"\nntpd_flags="-g"\nzfs_enable="YES"\nsendmail_enable="NONE"\nsyslogd_flags="-ss"\n');
   const mediaDir = path.join(temp, 'media-ameos');
   fs.mkdirSync(mediaDir);
   const tarRes = run(['-c', `tar -cf "${posix(path.join(mediaDir, 'overlay.tar'))}" -C "${posix(overlaySrc)}" .`]);
@@ -386,7 +386,7 @@ chmod 755 "$target/usr/local/sbin/pkg-static"
     assert.doesNotMatch(rcLocal, /zfs_enable/);
     assert.doesNotMatch(rcLocal, /syslogd_flags/);
     assert.match(rcLocal, /osrelease_enable="NO"/);
-    assert.match(rcLocal, /vfs_usermount="YES"/);
+    assert.match(rcLocal, /sendmail_enable="NONE"/);
     assert.equal(fs.existsSync(path.join(targetRoot, '.rc.conf.local.saved')), false);
     // seatd enabled via rc.conf.d without altering user rc.conf
     assert.equal(fs.readFileSync(path.join(targetRoot, 'etc/rc.conf.d/seatd'), 'utf8'), 'seatd_enable="YES"\n');

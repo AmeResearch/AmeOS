@@ -30,6 +30,3 @@ sendmail_submit_enable="NO"
 
 # Logging
 syslogd_flags="-ss"
-
-# Allow users to mount removable media
-vfs_usermount="YES"
