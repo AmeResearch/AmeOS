@@ -1,0 +1,120 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Monitor interactive terminal inactivity and print a reminder after a
+# configurable idle threshold.
+#
+# Usage:
+#   ame-term-idle [--idle-secs N] [--poll-secs N] [--tty PATH] [--once] [--no-color]
+#   ame-term-idle --check-idle SECS [--idle-secs N] [--no-color]
+#   ame-term-idle hook
+#   ame-term-idle -h | --help
+#
+# Environment:
+#   AMEOS_TERM_IDLE_SECS  Idle threshold in seconds (default: 300).
+#   NO_COLOR              Disable ANSI color when non-empty.
+set -eu
+export LC_ALL=C
+
+IDLE_MSG="do you listening to Teto's music?"
+
+fail() { printf 'ame-term-idle: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    sed -n '3,/^set -eu/{ /^set -eu/d; s/^# \{0,1\}//; p; }' "$0"
+}
+
+idle_secs=${AMEOS_TERM_IDLE_SECS:-300}
+poll_secs=15
+tty_path=
+once=no
+no_color=no
+check_idle=
+mode=watch
+
+[ -z "${NO_COLOR:-}" ] || no_color=yes
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+    hook)
+        mode=hook
+        shift
+        ;;
+    --idle-secs|--poll-secs|--tty|--check-idle)
+        [ "$#" -ge 2 ] && [ -n "$2" ] || fail "missing value for $1"
+        case "$1" in
+        --idle-secs) idle_secs=$2 ;;
+        --poll-secs) poll_secs=$2 ;;
+        --tty) tty_path=$2 ;;
+        --check-idle) check_idle=$2; mode=check ;;
+        esac
+        shift 2
+        ;;
+    --once) once=yes; shift ;;
+    --no-color) no_color=yes; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) fail "unknown argument: $1" ;;
+    esac
+done
+
+case "$idle_secs" in ''|0|0*|*[!0-9]*) fail '--idle-secs must be a positive integer' ;; esac
+case "$poll_secs" in ''|0|0*|*[!0-9]*) fail '--poll-secs must be a positive integer' ;; esac
+
+emit_notice() {
+    if [ "$no_color" = yes ]; then
+        printf '\n%s\n' "$IDLE_MSG"
+    else
+        printf '\n\033[38;2;230;57;86m%s\033[0m\n' "$IDLE_MSG"
+    fi
+}
+
+if [ "$mode" = hook ]; then
+    cat <<'EOF'
+# Add to ~/.shrc or ~/.zshrc to enable the AmeOS terminal idle monitor:
+if [ -t 0 ] && [ -t 1 ] && command -v ame-term-idle >/dev/null 2>&1; then
+    (ame-term-idle --tty "$(tty)" </dev/null >/dev/null 2>&1 &)
+fi
+EOF
+    exit 0
+fi
+
+if [ "$mode" = check ]; then
+    case "$check_idle" in ''|*[!0-9]*) fail '--check-idle must be a non-negative integer' ;; esac
+    if [ "$check_idle" -ge "$idle_secs" ]; then
+        emit_notice
+    fi
+    exit 0
+fi
+
+if [ -z "$tty_path" ]; then
+    [ -t 0 ] && [ -t 1 ] || exit 0
+    tty_path=$(tty 2>/dev/null || true)
+fi
+[ -n "$tty_path" ] && [ -c "$tty_path" ] && [ -w "$tty_path" ] || exit 0
+
+tty_atime() {
+    if stat -f '%a' "$1" >/dev/null 2>&1; then
+        stat -f '%a' "$1"
+    elif stat -c '%X' "$1" >/dev/null 2>&1; then
+        stat -c '%X' "$1"
+    else
+        printf '0\n'
+    fi
+}
+
+prompted_for=
+while [ -c "$tty_path" ] && [ -w "$tty_path" ]; do
+    now=$(date +%s)
+    last=$(tty_atime "$tty_path")
+    case "$last" in ''|*[!0-9]*) last=$now ;; esac
+    elapsed=$((now - last))
+    if [ "$elapsed" -ge "$idle_secs" ]; then
+        if [ "$prompted_for" != "$last" ]; then
+            emit_notice > "$tty_path" 2>/dev/null || exit 0
+            prompted_for=$last
+            [ "$once" = no ] || exit 0
+        fi
+    else
+        prompted_for=
+    fi
+    sleep "$poll_secs"
+done
