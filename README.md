@@ -1,41 +1,46 @@
+**English** | [Русский](README.ru.md) | [日本語](README.ja.md)
+
 AmeOS
 =====
 
-AmeOS — экспериментальная настольная система на базе FreeBSD с концепцией
-собственного окружения AmeDE: верхняя панель, док, быстрый терминал и темы
-Amaterasu, Sakura и OLED.
+AmeOS is an experimental FreeBSD-based desktop operating system built around
+the custom AmeDE desktop environment: top bar, dock, quick terminal, and the
+Amaterasu, Sakura, and OLED themes.
 
-**Стадия: относительно рабочий полуконсольный прототип.** Полная сборка компактного профиля
-завершена; userland, GENERIC и ISO/USB-носители созданы и проверены по
-контрольным суммам. Проверены загрузка носителей, офлайн-установка BIOS/UFS
-и запуск установленной системы; ограничения указаны в протоколе.
-Отдельно от консольного образа доступен [оконный прототип AmeDE](ameos/desktop/README.md)
-на программном [графическом API](ameos/graphics/README.md).
-См. [протокол валидации базового образа](ameos/docs/validation-2026-11.md).
+**Stage: functional semi-console prototype.** A full build of the compact
+profile has been completed; userland, the GENERIC kernel, and ISO/USB media
+were built and checksum-verified. Media boot, offline BIOS/UFS installation,
+and booting the installed system have been verified; known limitations are
+documented in the validation report. Independently from the console image, the
+[windowed AmeDE prototype](ameos/desktop/README.md) is available on top of the
+software [graphics API](ameos/graphics/README.md).
+See the [base image validation report](ameos/docs/validation-2026-11.md).
 
-- [Сайт проекта](https://ameos.umi-kujou.ru/)
-- [Собственные компоненты AmeOS](ameos/README.md)
-- [Инструкция сборки](ameos/docs/build.md)
-- [Архитектура](ameos/docs/architecture.md)
-- [План разработки и критерии готовности](ameos/docs/roadmap.md)
+- [Project website](https://ameos.umi-kujou.ru/)
+- [AmeOS components](ameos/README.md)
+- [Build instructions](ameos/docs/build.md)
+- [Architecture](ameos/docs/architecture.md)
+- [Roadmap and readiness criteria](ameos/docs/roadmap.md)
 
-Текущая база — FreeBSD 16.0-CURRENT. Исходная ревизия зафиксирована в
-[ameos/base-revision](ameos/base-revision); эта запись не обновляет исходники
-автоматически. Первый профиль `base-amd64` использует ядро GENERIC и штатные
-средства создания ISO/USB-образов без внешних пакетов. Полная сборка требует
-отдельной FreeBSD/amd64 VM; Windows/Git Bash подходят для просмотра плана
-и проверки управляющих скриптов.
+The current base is FreeBSD 16.0-CURRENT. The pinned upstream revision is
+recorded in [ameos/base-revision](ameos/base-revision); this file does not
+update the source tree automatically. The first profile, `base-amd64`, uses
+the GENERIC kernel and standard FreeBSD ISO/USB release tooling with no
+external packages. A full build requires a dedicated FreeBSD/amd64 VM;
+Windows/Git Bash can be used to inspect the build plan and run the tooling
+tests.
 
-Предварительный просмотр из корня клона в POSIX shell, без создания файлов:
+Preview the release plan from the repository root in a POSIX shell without
+creating any files:
 
 ```sh
 sh ameos/scripts/build-release.sh --plan --workdir /var/tmp/ameos-base-001
 ```
 
-Для этой команды родительский каталог должен существовать, а сам рабочий
-каталог — ещё не существовать. Изменения AmeOS размещаются отдельно от
-унаследованного дерева FreeBSD. Лицензии и уведомления исходных авторов
-сохраняются; см. [COPYRIGHT](COPYRIGHT).
+For this command, the parent directory must already exist while the working
+directory itself must not exist yet. AmeOS changes live separately from the
+inherited FreeBSD tree. Upstream licenses and copyright notices are preserved;
+see [COPYRIGHT](COPYRIGHT).
 
 FreeBSD Source (upstream reference):
 ---------------
@@ -74,7 +79,7 @@ Source Roadmap:
 | release | Makefiles and scripts used for building releases and VM images. |
 | rescue | Build system for statically linked /rescue commands. |
 | sbin | System commands. |
-| secure | Build system for cryptographic libraries and commands (excluding Kerberos). |
+| secure | Source code for cryptographic libraries and commands (excluding Kerberos). |
 | share | Shared resources. |
 | stand | Boot loader sources. |
 | sys | Kernel sources (see [sys/README.md](sys/README.md)). |
