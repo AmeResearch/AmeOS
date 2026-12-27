@@ -1,0 +1,7 @@
+# AmeOS @AMEOS_VERSION@ sysctl defaults
+# This file is managed by the AmeOS overlay. User settings belong in
+# /etc/sysctl.conf — that file is not part of the overlay and will not be
+# overwritten on upgrade.
+
+# Allow unprivileged users to mount removable media
+vfs.usermount=1

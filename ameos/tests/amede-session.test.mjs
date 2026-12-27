@@ -72,7 +72,9 @@ exit 0
     assert.equal(fs.readFileSync(log, 'utf8'), `-c\n${posix(expected)}\n`);
   }
   expectConfig({}, config); // explicit override wins, including paths with spaces
-  assert.equal(fs.statSync(runtime).mode & 0o777, 0o700);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(runtime).mode & 0o777, 0o700);
+  }
   // Native Wayfire startup must NOT fabricate DISPLAY or WAYLAND_DISPLAY
   // (wlroots treats pre-set WAYLAND_DISPLAY as nested Wayland instead of DRM/KMS).
   assert.equal(

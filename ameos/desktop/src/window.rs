@@ -627,7 +627,9 @@ fn launch_desktop_app(app: &DesktopApp) -> std::io::Result<()> {
         } else {
             "xterm"
         };
-        let terminal = std::env::var_os("AMEDE_TERMINAL").unwrap_or_else(|| default.into());
+        let terminal = std::env::var_os("AMEDE_TERMINAL")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| default.into());
         let mut cmd = Command::new(terminal);
         if cfg!(windows) {
             cmd.arg("/C").arg(program).args(args);
@@ -656,7 +658,9 @@ fn launch_terminal() -> std::io::Result<()> {
     } else {
         "xterm"
     };
-    let terminal = std::env::var_os("AMEDE_TERMINAL").unwrap_or_else(|| default.into());
+    let terminal = std::env::var_os("AMEDE_TERMINAL")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default.into());
     let mut command = Command::new(terminal);
     command.env_remove("AMEDE_LOCK_PASSCODE");
     #[cfg(windows)]
