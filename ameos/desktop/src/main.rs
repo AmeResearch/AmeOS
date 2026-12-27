@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 mod apps;
+mod chime;
 mod config;
 mod lock;
 mod notifications;
@@ -40,6 +41,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut set_passcode = false;
     let mut clear_passcode = false;
     let mut sync_theme = false;
+    let mut play_chime = false;
+    let mut export_chime = None;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -62,9 +65,15 @@ fn run() -> Result<(), Box<dyn Error>> {
             Some("--set-passcode") => set_passcode = true,
             Some("--clear-passcode") => clear_passcode = true,
             Some("--sync-theme") => sync_theme = true,
+            Some("--play-chime") => play_chime = true,
+            Some("--export-chime") => {
+                export_chime = Some(PathBuf::from(
+                    args.next().ok_or("--export-chime requires a WAV path")?,
+                ));
+            }
             Some("--help" | "-h") => {
                 println!(
-                    "Usage: amede [--theme amaterasu|sakura|oled] [--preview PATH.png] [--preview-notify] [--preview-locked] [--preview-power | --preview-control | --preview-launcher]\n       amede [--theme amaterasu|sakura|oled] --sync-theme\n       amede --set-passcode | --clear-passcode"
+                    "Usage: amede [--theme amaterasu|sakura|oled] [--preview PATH.png] [--preview-notify] [--preview-locked] [--preview-power | --preview-control | --preview-launcher]\n       amede [--theme amaterasu|sakura|oled] --sync-theme\n       amede --play-chime | --export-chime PATH.wav\n       amede --set-passcode | --clear-passcode"
                 );
                 return Ok(());
             }
@@ -112,6 +121,32 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
+    if play_chime || export_chime.is_some() {
+        let lock = lock::LockScreen::new(Instant::now())?;
+        let (hhmm, _) = lock.format_now();
+        let kind = chime::select_startup_chime(&hhmm, chime::env_force_alt());
+        if let Some(wav_path) = export_chime {
+            chime::write_wav(&wav_path, kind)?;
+            println!(
+                "AmeDE: chime '{}' exported to {}",
+                kind.name(),
+                wav_path.display()
+            );
+        }
+        if play_chime {
+            let played = chime::play_chime(kind)?;
+            if played {
+                println!("AmeDE: played chime '{}'", kind.name());
+            } else {
+                println!(
+                    "AmeDE: audio playback unavailable on this host (selected '{}')",
+                    kind.name()
+                );
+            }
+        }
+        return Ok(());
+    }
+
     let mut scene = Scene::new(theme)?;
     let now = Instant::now();
     if preview_notify {
@@ -156,6 +191,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         if !explicit_theme && config::save_and_sync_theme(scene.theme) {
             scene.record_synced_theme(scene.theme);
         }
+        let (hhmm, _) = scene.lock.format_now();
+        chime::play_startup_chime_async(&hhmm);
         window::run(scene)
     }
     #[cfg(not(feature = "window"))]

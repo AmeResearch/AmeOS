@@ -1,6 +1,7 @@
 @(root,wheel,0755) bin/amede
 @(root,wheel,0755) bin/amede-session
 @(root,wheel,0755) bin/ame-notify
+@(root,wheel,0755) bin/ame-term-idle
 @(root,wheel,0755) bin/ame-theme
 @(root,wheel,0755) bin/ame-locale
 @(root,wheel,0755) bin/ame-display

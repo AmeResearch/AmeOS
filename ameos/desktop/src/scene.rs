@@ -13,8 +13,14 @@ use fontdue::{Font, FontSettings};
 use std::{
     error::Error,
     path::PathBuf,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+const IDLE_TERM_NOTICE: &str = "do you listening to Teto's music?";
 
 const SPOOL_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const STATUS_POLL_INTERVAL: Duration = Duration::from_secs(10);
@@ -342,6 +348,8 @@ pub struct Scene {
     pub lock: LockScreen,
     pub status: StatusPoller,
     pub apps: Vec<DesktopApp>,
+    pub open_terminals: Arc<AtomicUsize>,
+    idle_term_notified: bool,
     spool_path: Option<PathBuf>,
     spool_dir: Option<PathBuf>,
     theme_file: Option<PathBuf>,
@@ -371,6 +379,8 @@ impl Scene {
             // blocking startup or the window event loop.
             status: StatusPoller::new(SystemStatus::empty()),
             apps: apps::discover_apps(),
+            open_terminals: Arc::new(AtomicUsize::new(0)),
+            idle_term_notified: false,
             spool_path: NotificationCenter::default_spool_path(),
             spool_dir: NotificationCenter::default_spool_dir(),
             theme_file: config::theme_file_path(),
@@ -399,6 +409,8 @@ impl Scene {
             lock,
             status: StatusPoller::new(SystemStatus::empty()),
             apps: Vec::new(),
+            open_terminals: Arc::new(AtomicUsize::new(0)),
+            idle_term_notified: false,
             spool_path: None,
             spool_dir: None,
             theme_file: None,
@@ -447,7 +459,26 @@ impl Scene {
 
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub fn record_activity(&mut self, now: Instant) -> bool {
+        self.idle_term_notified = false;
         self.lock.record_activity(self.theme, now)
+    }
+
+    fn has_open_terminal(&self) -> bool {
+        let tracked = self.open_terminals.load(Ordering::Relaxed) > 0;
+        #[cfg(target_os = "freebsd")]
+        {
+            tracked
+                || std::process::Command::new("pgrep")
+                    .args(["-x", "foot"])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+        }
+        #[cfg(not(target_os = "freebsd"))]
+        {
+            tracked
+        }
     }
 
     /// Advance timers (notification expiry, external spool intake, idle
@@ -491,7 +522,17 @@ impl Scene {
             changed = true;
         }
 
-        let is_oled_blanked = self.lock.idle_state(self.theme, now) == IdleState::OledBlanked;
+        let idle_now = self.lock.idle_state(self.theme, now);
+        if matches!(idle_now, IdleState::Dimmed { .. })
+            && !self.idle_term_notified
+            && self.has_open_terminal()
+        {
+            self.idle_term_notified = true;
+            self.notify("AmeDE", IDLE_TERM_NOTICE, Urgency::Normal, now);
+            notif_changed = true;
+        }
+
+        let is_oled_blanked = idle_now == IdleState::OledBlanked;
         if notif_changed && !is_oled_blanked {
             changed = true;
         }
@@ -1783,5 +1824,28 @@ mod tests {
         assert_eq!(scene.theme, Theme::Sakura);
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn tick_emits_idle_terminal_notice_once() {
+        let t0 = Instant::now();
+        let Some(mut scene) = test_scene(Theme::Amaterasu, t0) else {
+            return;
+        };
+        let t_dim = t0 + Duration::from_secs(crate::lock::DEFAULT_IDLE_DIM_SECS + 5);
+
+        let _ = scene.tick(t_dim);
+        assert!(scene.notifications.visible().is_empty());
+
+        scene.record_activity(t_dim);
+        scene.open_terminals.store(1, Ordering::Relaxed);
+        let t_dim2 = t_dim + Duration::from_secs(crate::lock::DEFAULT_IDLE_DIM_SECS + 5);
+        assert!(scene.tick(t_dim2));
+        let vis = scene.notifications.visible();
+        assert_eq!(vis.len(), 1);
+        assert_eq!(vis[0].body, IDLE_TERM_NOTICE);
+
+        let _ = scene.tick(t_dim2 + Duration::from_secs(1));
+        assert_eq!(scene.notifications.visible().len(), 1);
     }
 }
