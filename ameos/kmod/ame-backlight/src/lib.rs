@@ -361,6 +361,18 @@ pub unsafe extern "C" fn ame_backlight_current(state: *const AmeBacklightState) 
     }
 }
 
+/// C ABI: read configured discrete level count (`0..=100`).
+///
+/// # Safety
+/// If `state` is non-null, it must point to an initialized `AmeBacklightState`.
+#[no_mangle]
+pub unsafe extern "C" fn ame_backlight_nlevels(state: *const AmeBacklightState) -> u32 {
+    match state.as_ref() {
+        Some(st) => st.nlevels,
+        None => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
