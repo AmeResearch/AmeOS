@@ -15,6 +15,7 @@ ame_compat_memmove_asm:
     /* Overlap with destination above source: copy backwards. */
     leaq -1(%rdi,%rdx), %rdi
     leaq -1(%rsi,%rdx), %rsi
+    movq %rdx, %rcx
     std
     rep movsb
     cld

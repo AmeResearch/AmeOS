@@ -40,6 +40,7 @@ int	ame_backlight_ioctl(struct ame_backlight_state *state,
 	    uint8_t cmd_tag, struct backlight_props *props,
 	    struct backlight_info *info, uint8_t *out_changed);
 uint32_t ame_backlight_current(const struct ame_backlight_state *state);
+uint32_t ame_backlight_nlevels(const struct ame_backlight_state *state);
 __dead2 void ame_kmod_panic(void);
 
 void
@@ -118,14 +119,10 @@ ame_bl_brightness_sysctl(SYSCTL_HANDLER_ARGS)
 static int
 ame_bl_nlevels_sysctl(SYSCTL_HANDLER_ARGS)
 {
-	struct backlight_props props;
-	uint8_t changed = 0;
-	uint32_t val = 0;
+	uint32_t val;
 
 	sx_slock(&ame_bl_sx);
-	if (ame_backlight_ioctl(&ame_bl_state, AME_BL_IOCTL_GET_STATUS,
-	    &props, NULL, &changed) == 0)
-		val = props.nlevels;
+	val = ame_backlight_nlevels(&ame_bl_state);
 	sx_sunlock(&ame_bl_sx);
 	return (sysctl_handle_int(oidp, &val, 0, req));
 }

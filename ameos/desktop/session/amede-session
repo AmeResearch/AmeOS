@@ -8,9 +8,25 @@
 set -e
 
 # Ensure XDG directories exist; many apps rely on them.
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/xdg-runtime-$(id -u)}"
-[ -d "$XDG_RUNTIME_DIR" ] || mkdir -p "$XDG_RUNTIME_DIR"
-chmod 0700 "$XDG_RUNTIME_DIR"
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+	if [ -L "$XDG_RUNTIME_DIR" ]; then
+		printf 'amede-session: refusing symlink XDG_RUNTIME_DIR: %s\n' "$XDG_RUNTIME_DIR" >&2
+		exit 1
+	fi
+	[ -d "$XDG_RUNTIME_DIR" ] || (umask 077 && mkdir -p "$XDG_RUNTIME_DIR")
+	chmod 0700 "$XDG_RUNTIME_DIR"
+else
+	default_runtime_dir="/tmp/xdg-runtime-$(id -u)"
+	if [ -d "$default_runtime_dir" ] && [ ! -L "$default_runtime_dir" ] && [ -O "$default_runtime_dir" ]; then
+		XDG_RUNTIME_DIR="$default_runtime_dir"
+		chmod 0700 "$XDG_RUNTIME_DIR"
+	elif [ ! -e "$default_runtime_dir" ] && [ ! -L "$default_runtime_dir" ] && (umask 077 && mkdir "$default_runtime_dir" 2>/dev/null); then
+		XDG_RUNTIME_DIR="$default_runtime_dir"
+	else
+		XDG_RUNTIME_DIR=$(umask 077 && mktemp -d "/tmp/xdg-runtime-$(id -u).XXXXXX")
+	fi
+	export XDG_RUNTIME_DIR
+fi
 
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"

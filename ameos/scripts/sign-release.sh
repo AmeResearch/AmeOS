@@ -138,11 +138,18 @@ verify)
     require_signify
 
     pub_abs=$(CDPATH= cd -- "$(dirname -- "$pubkey")" && pwd -P)/$(basename -- "$pubkey")
+    signify_resolved=$(command -v "$signify_bin")
+    case "$signify_resolved" in
+    /*) ;;
+    *) signify_resolved=$(CDPATH= cd -- "$(dirname -- "$signify_resolved")" && pwd -P)/$(basename -- "$signify_resolved") ;;
+    esac
     (
-        cd "$artifacts_dir"
-        "$signify_bin" -C -p "$pub_abs" -x CHECKSUM.SHA256.sig
-        if [ -s CHECKSUM.SHA512.sig ]; then
-            "$signify_bin" -C -p "$pub_abs" -x CHECKSUM.SHA512.sig
+        CDPATH= cd -- "$artifacts_dir"
+        "$signify_resolved" -C -p "$pub_abs" -x CHECKSUM.SHA256.sig
+        if [ -e CHECKSUM.SHA512.sig ] || [ -L CHECKSUM.SHA512.sig ]; then
+            [ -f CHECKSUM.SHA512.sig ] && [ -s CHECKSUM.SHA512.sig ] || \
+                fail "invalid or empty CHECKSUM.SHA512.sig in $artifacts_dir"
+            "$signify_resolved" -C -p "$pub_abs" -x CHECKSUM.SHA512.sig
         fi
     )
     printf 'sign-release: verified signatures and artifact checksums in %s\n' "$artifacts_dir"

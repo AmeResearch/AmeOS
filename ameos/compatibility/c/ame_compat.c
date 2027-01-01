@@ -8,6 +8,7 @@
 #if defined(_WIN32)
 #include <errno.h>
 #include <process.h>
+#include <windows.h>
 #else
 #include <errno.h>
 #include <sys/wait.h>
@@ -243,6 +244,9 @@ ame_compat_status ame_compat_process_wait(
     if (process == NULL || exit_status == NULL) {
         return AME_COMPAT_INVALID_ARGUMENT;
     }
+    if (process->waited) {
+        return AME_COMPAT_INVALID_HANDLE;
+    }
 #if defined(_WIN32)
     {
         int status = 0;
@@ -274,7 +278,11 @@ ame_compat_status ame_compat_process_close(ame_compat_process *process) {
     if (process == NULL) {
         return AME_COMPAT_INVALID_HANDLE;
     }
-#if !defined(_WIN32)
+#if defined(_WIN32)
+    if (!process->waited && process->pid != (intptr_t)-1) {
+        CloseHandle((HANDLE)process->pid);
+    }
+#else
     if (!process->waited && process->pid > 0) {
         int status;
         while (waitpid(process->pid, &status, WNOHANG) < 0 && errno == EINTR) {
