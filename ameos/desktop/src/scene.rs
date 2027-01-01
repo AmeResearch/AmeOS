@@ -97,98 +97,116 @@ impl Layout {
     }
 
     fn power_button(self) -> Rect {
-        Rect::new(self.width - 82, 24, 52, 34)
+        Rect::new(self.width - 53, 15, 32, 28)
     }
 
     fn lock_button(self) -> Rect {
-        Rect::new(self.width - 164, 24, 74, 34)
+        Rect::new(self.width - 91, 15, 32, 28)
     }
 
     fn dnd_button(self) -> Rect {
-        Rect::new(self.width - 258, 24, 86, 34)
+        Rect::new(self.width - 177, 15, 80, 28)
     }
 
     fn status_button(self) -> Rect {
-        Rect::new(self.width - 434, 24, 168, 34)
+        Rect::new(self.width - 349, 15, 166, 28)
+    }
+
+    fn left_island(self) -> Rect {
+        Rect::new(14, 10, 342, 38)
+    }
+
+    fn center_island(self) -> Rect {
+        Rect::new(self.width / 2 - 138, 10, 276, 38)
+    }
+
+    fn right_island(self) -> Rect {
+        Rect::new(self.width - 356, 10, 342, 38)
     }
 
     fn clock_pill(self) -> Rect {
-        Rect::new(self.width / 2 - 38, 24, 76, 34)
+        let c = self.center_island();
+        Rect::new(c.x + 150, c.y + 5, 118, 28)
     }
 
     fn theme_button(self, index: usize) -> Rect {
-        Rect::new(160 + 96 * index as i32, 24, 90, 34)
+        let (dx, w) = match index {
+            0 => (54, 106),
+            1 => (164, 88),
+            _ => (256, 78),
+        };
+        Rect::new(14 + dx, 15, w, 28)
     }
 
     fn power_menu(self) -> Rect {
-        Rect::new(self.width - 256, 74, 226, 260)
+        Rect::new(self.width - 246, 58, 232, 266)
     }
 
     fn power_menu_item(self, index: i32) -> Rect {
         let r = self.power_menu();
-        Rect::new(r.x + 10, r.y + 38 + index * 43, r.width - 20, 38)
+        Rect::new(r.x + 10, r.y + 42 + index * 43, r.width - 20, 38)
     }
 
     fn control_center(self) -> Rect {
-        Rect::new(self.width - 434, 74, 340, 368)
+        Rect::new(self.width - 356, 58, 342, 376)
     }
 
     fn cc_audio_card(self) -> Rect {
         let r = self.control_center();
-        Rect::new(r.x + 12, r.y + 40, r.width - 24, 76)
+        Rect::new(r.x + 12, r.y + 44, r.width - 24, 78)
     }
 
     fn cc_vol_down(self) -> Rect {
         let c = self.cc_audio_card();
-        Rect::new(c.x + 12, c.y + 44, 88, 24)
+        Rect::new(c.x + 12, c.y + 46, 88, 24)
     }
 
     fn cc_vol_mute(self) -> Rect {
         let c = self.cc_audio_card();
-        Rect::new(c.x + 108, c.y + 44, 100, 24)
+        Rect::new(c.x + 108, c.y + 46, 102, 24)
     }
 
     fn cc_vol_up(self) -> Rect {
         let c = self.cc_audio_card();
-        Rect::new(c.x + 216, c.y + 44, 88, 24)
+        Rect::new(c.x + 218, c.y + 46, 88, 24)
     }
 
     fn cc_brightness_card(self) -> Rect {
         let r = self.control_center();
-        Rect::new(r.x + 12, r.y + 124, r.width - 24, 74)
+        Rect::new(r.x + 12, r.y + 130, r.width - 24, 76)
     }
 
     fn cc_bright_down(self) -> Rect {
         let c = self.cc_brightness_card();
-        Rect::new(c.x + 12, c.y + 42, 142, 24)
+        Rect::new(c.x + 12, c.y + 44, 143, 24)
     }
 
     fn cc_bright_up(self) -> Rect {
         let c = self.cc_brightness_card();
-        Rect::new(c.x + 162, c.y + 42, 142, 24)
+        Rect::new(c.x + 163, c.y + 44, 143, 24)
     }
 
     fn cc_system_card(self) -> Rect {
         let r = self.control_center();
-        Rect::new(r.x + 12, r.y + 206, r.width - 24, 102)
+        Rect::new(r.x + 12, r.y + 214, r.width - 24, 102)
     }
 
     fn cc_dnd_button(self) -> Rect {
         let r = self.control_center();
-        Rect::new(r.x + 12, r.y + 318, 152, 36)
+        Rect::new(r.x + 12, r.y + 326, 154, 36)
     }
 
     fn cc_terminal_button(self) -> Rect {
         let r = self.control_center();
-        Rect::new(r.x + 176, r.y + 318, 152, 36)
+        Rect::new(r.x + 176, r.y + 326, 154, 36)
     }
 
     fn dock_button(self, index: i32) -> Rect {
         Rect::new(
-            self.width / 2 - 159 + index * 158,
-            self.height - 82,
-            152,
-            52,
+            self.width / 2 - 170 + index * 174,
+            self.height - 62,
+            166,
+            42,
         )
     }
 
@@ -198,19 +216,19 @@ impl Layout {
         } else {
             0
         };
-        let height = 200 + extra;
-        let y = (self.height - 105 - height).max(74);
-        Rect::new(self.width / 2 - 166, y, 332, height as u32)
+        let height = 204 + extra;
+        let y = (self.height - 82 - height).max(58);
+        Rect::new(self.width / 2 - 180, y, 360, height as u32)
     }
 
     fn launcher_item(self, app_count: usize, index: i32) -> Rect {
         let r = self.launcher(app_count);
-        Rect::new(r.x + 12, r.y + 42 + index * 50, r.width - 24, 44)
+        Rect::new(r.x + 12, r.y + 46 + index * 49, r.width - 24, 42)
     }
 
     fn launcher_app_item(self, app_count: usize, index: usize) -> Rect {
         let r = self.launcher(app_count);
-        Rect::new(r.x + 12, r.y + 216 + index as i32 * 40, r.width - 24, 34)
+        Rect::new(r.x + 12, r.y + 220 + index as i32 * 40, r.width - 24, 34)
     }
 
     fn lock_card(self, shift: (i32, i32)) -> Rect {
@@ -634,87 +652,166 @@ impl Scene {
         let muted = p.muted;
         let accent = p.accent;
         let panel = p.surface;
+        let island_fill = Color {
+            a: panel.a.min(224),
+            ..panel
+        };
+        let island_border = Color { a: 110, ..p.border };
 
-        // Top panel
-        frame.rounded(Rect::new(22, 16, (layout.width - 44) as u32, 50), 14, panel);
-        frame.rounded(Rect::new(36, 28, 26, 26), 8, accent);
-        frame.rounded(Rect::new(42, 35, 14, 12), 4, p.logo_inner);
-        frame.rect(Rect::new(47, 37, 4, 8), accent);
-        frame.text(74, 47, 20.0, fg, "AmeDE");
+        // Top bar — 3 floating Material-You / illogical-impulse pill islands
+        // 1) Left island: AmeOS emblem + theme selector chips
+        let left_island = layout.left_island();
+        frame.glass_card(left_island, 19, island_fill, island_border);
+        frame.rounded(
+            Rect::new(left_island.x + 9, left_island.y + 7, 24, 24),
+            12,
+            accent,
+        );
+        frame.rounded(
+            Rect::new(left_island.x + 14, left_island.y + 13, 14, 12),
+            4,
+            p.logo_inner,
+        );
+        frame.rect(
+            Rect::new(left_island.x + 19, left_island.y + 15, 4, 8),
+            accent,
+        );
+        frame.rect(
+            Rect::new(left_island.x + 42, left_island.y + 11, 1, 16),
+            island_border,
+        );
 
         for (index, theme) in Theme::ALL.into_iter().enumerate() {
             let r = layout.theme_button(index);
             let selected = theme == self.theme;
-            if selected || hover == Some(Action::Theme(theme)) {
-                frame.rounded(
-                    r,
-                    8,
-                    Color {
-                        a: if selected { 53 } else { 28 },
-                        ..accent
-                    },
-                );
+            if selected {
+                frame.glass_card(r, 14, Color { a: 48, ..accent }, Color { a: 130, ..accent });
+            } else if hover == Some(Action::Theme(theme)) {
+                frame.rounded(r, 14, Color { a: 28, ..accent });
             }
-            frame.rounded(Rect::new(r.x + 9, r.y + 13, 8, 8), 4, theme.accent());
+            frame.rounded(Rect::new(r.x + 10, r.y + 10, 8, 8), 4, theme.accent());
             frame.text(
-                r.x + 22,
-                r.y + 22,
+                r.x + 24,
+                r.y + 19,
                 12.0,
                 if selected { fg } else { muted },
                 theme.name(),
             );
         }
 
-        // Top bar center: live clock pill
+        // 2) Center island: Hyprland-style workspace pills + live clock & date
+        let center_island = layout.center_island();
+        frame.glass_card(center_island, 19, island_fill, island_border);
+        let ws_base_x = center_island.x + 14;
+        let ws_y = center_island.y + 10;
+        let mut cursor_x = ws_base_x;
+        for ws in 1..=5 {
+            if ws == 1 {
+                frame.rounded(Rect::new(cursor_x, ws_y, 28, 18), 9, accent);
+                frame.text_centered(cursor_x + 14, ws_y + 13, 11.0, p.logo_inner, "1");
+                cursor_x += 34;
+            } else {
+                frame.rounded(
+                    Rect::new(cursor_x, ws_y + 5, 8, 8),
+                    4,
+                    Color { a: 95, ..muted },
+                );
+                cursor_x += 16;
+            }
+        }
+        frame.rect(
+            Rect::new(center_island.x + 142, center_island.y + 11, 1, 16),
+            island_border,
+        );
         let clock_rect = layout.clock_pill();
-        let (time_str, _) = self.lock.format_now();
-        frame.rounded(clock_rect, 8, Color::rgba(255, 255, 255, 16));
+        let (time_str, date_str) = self.lock.format_now();
+        let short_date = date_str.split(',').next().unwrap_or(&date_str).trim();
+        let clock_label = if short_date.is_empty() {
+            time_str
+        } else {
+            format!("{time_str} · {short_date}")
+        };
         frame.text_centered(
             clock_rect.x + clock_rect.width as i32 / 2,
-            clock_rect.y + 22,
-            14.0,
+            clock_rect.y + 19,
+            12.5,
             fg,
-            &time_str,
+            &clock_label,
         );
 
-        // Top bar right: system status / Control Center pill (network / volume / battery)
+        // 3) Right island: system status pill, DND chip, lock & power icon buttons
+        let right_island = layout.right_island();
+        frame.glass_card(right_island, 19, island_fill, island_border);
+
         let status_rect = layout.status_button();
         let status_label = self
             .status
             .current
             .compact_label()
             .unwrap_or_else(|| "Система".to_owned());
-        if self.control_center || hover == Some(Action::ControlCenter) {
+        if self.control_center {
+            frame.glass_card(
+                status_rect,
+                14,
+                Color { a: 52, ..accent },
+                Color { a: 135, ..accent },
+            );
+        } else if hover == Some(Action::ControlCenter) {
+            frame.rounded(status_rect, 14, Color { a: 32, ..accent });
+        } else {
             frame.rounded(
                 status_rect,
-                8,
+                14,
                 Color {
-                    a: if self.control_center { 52 } else { 32 },
-                    ..accent
+                    a: 150,
+                    ..p.surface_alt
                 },
             );
-        } else {
-            frame.rounded(status_rect, 8, Color::rgba(255, 255, 255, 12));
         }
+        let net_connected = self
+            .status
+            .current
+            .network
+            .as_ref()
+            .is_some_and(|n| n.connected);
+        frame.rounded(
+            Rect::new(status_rect.x + 10, status_rect.y + 10, 8, 8),
+            4,
+            if net_connected { p.ok } else { accent },
+        );
         frame.text_clipped(
-            status_rect.x + 10,
-            status_rect.y + 22,
-            status_rect.width as i32 - 20,
+            status_rect.x + 24,
+            status_rect.y + 19,
+            status_rect.width as i32 - 34,
             11.5,
             if self.control_center { fg } else { muted },
             &status_label,
         );
 
-        // Top bar: DND / Notifications toggle pill
         let dnd_rect = layout.dnd_button();
         let dnd = self.notifications.do_not_disturb();
-        if dnd || hover == Some(Action::ToggleDnd) {
+        if dnd {
+            frame.glass_card(
+                dnd_rect,
+                14,
+                Color {
+                    a: 58,
+                    ..p.danger_soft
+                },
+                Color {
+                    a: 130,
+                    ..p.danger_soft
+                },
+            );
+        } else if hover == Some(Action::ToggleDnd) {
+            frame.rounded(dnd_rect, 14, Color { a: 30, ..accent });
+        } else {
             frame.rounded(
                 dnd_rect,
-                8,
+                14,
                 Color {
-                    a: if dnd { 60 } else { 28 },
-                    ..if dnd { p.danger_soft } else { accent }
+                    a: 130,
+                    ..p.surface_alt
                 },
             );
         }
@@ -722,91 +819,167 @@ impl Scene {
         let suppressed_notifs = self.notifications.suppressed_count();
         let dnd_label = if dnd {
             if suppressed_notifs > 0 {
-                format!("Тихо ({suppressed_notifs})")
+                format!("Тихо {suppressed_notifs}")
             } else {
                 "Тихо".to_owned()
             }
         } else if active_notifs > 0 {
-            format!("Увед. ({active_notifs})")
+            format!("Увед. {active_notifs}")
         } else {
             "Увед.".to_owned()
         };
+        frame.rounded(
+            Rect::new(dnd_rect.x + 10, dnd_rect.y + 11, 6, 6),
+            3,
+            if dnd {
+                p.danger_soft
+            } else if active_notifs > 0 {
+                accent
+            } else {
+                muted
+            },
+        );
         frame.text_clipped(
-            dnd_rect.x + 8,
-            dnd_rect.y + 22,
-            dnd_rect.width as i32 - 14,
-            12.0,
+            dnd_rect.x + 21,
+            dnd_rect.y + 19,
+            dnd_rect.width as i32 - 28,
+            11.5,
             if dnd { p.danger_text } else { fg },
             &dnd_label,
         );
 
-        // Top bar: Lock button pill
+        // Lock icon button (compact circular pill)
         let lock_rect = layout.lock_button();
         if hover == Some(Action::Lock) {
-            frame.rounded(lock_rect, 8, Color { a: 40, ..accent });
+            frame.rounded(lock_rect, 14, Color { a: 44, ..accent });
+        } else {
+            frame.rounded(
+                lock_rect,
+                14,
+                Color {
+                    a: 120,
+                    ..p.surface_alt
+                },
+            );
         }
+        let lock_cx = lock_rect.x + lock_rect.width as i32 / 2;
+        let lock_cy = lock_rect.y + lock_rect.height as i32 / 2;
+        frame.rounded(Rect::new(lock_cx - 5, lock_cy - 1, 10, 8), 2, accent);
+        frame.rounded(Rect::new(lock_cx - 3, lock_cy - 6, 6, 6), 3, accent);
         frame.rounded(
-            Rect::new(lock_rect.x + 8, lock_rect.y + 15, 10, 9),
-            2,
-            accent,
+            Rect::new(lock_cx - 2, lock_cy - 4, 4, 3),
+            1,
+            Color { a: 255, ..panel },
         );
-        frame.rounded(
-            Rect::new(lock_rect.x + 10, lock_rect.y + 10, 6, 6),
-            3,
-            accent,
-        );
-        frame.text(lock_rect.x + 23, lock_rect.y + 22, 12.0, fg, "Замок");
 
-        // Top bar: Power & Session menu pill
+        // Power icon button (compact circular pill)
         let pwr_rect = layout.power_button();
-        if self.power_menu || hover == Some(Action::PowerMenu) {
+        if self.power_menu {
+            frame.glass_card(
+                pwr_rect,
+                14,
+                Color {
+                    a: 68,
+                    ..p.danger_soft
+                },
+                Color {
+                    a: 150,
+                    ..p.danger_soft
+                },
+            );
+        } else if hover == Some(Action::PowerMenu) {
             frame.rounded(
                 pwr_rect,
-                8,
+                14,
                 Color {
-                    a: if self.power_menu { 60 } else { 36 },
+                    a: 42,
                     ..p.danger_soft
+                },
+            );
+        } else {
+            frame.rounded(
+                pwr_rect,
+                14,
+                Color {
+                    a: 120,
+                    ..p.surface_alt
                 },
             );
         }
         let pwr_cx = pwr_rect.x + pwr_rect.width as i32 / 2;
         let pwr_cy = pwr_rect.y + pwr_rect.height as i32 / 2;
         let panel_opaque = Color { a: 255, ..panel };
-        frame.rounded(Rect::new(pwr_cx - 8, pwr_cy - 8, 16, 16), 8, p.danger_soft);
-        frame.rounded(Rect::new(pwr_cx - 5, pwr_cy - 5, 10, 10), 5, panel_opaque);
-        frame.rect(Rect::new(pwr_cx - 3, pwr_cy - 9, 6, 5), panel_opaque);
-        frame.rounded(Rect::new(pwr_cx - 1, pwr_cy - 10, 2, 8), 1, fg);
+        frame.rounded(Rect::new(pwr_cx - 6, pwr_cy - 6, 12, 12), 6, p.danger_soft);
+        frame.rounded(Rect::new(pwr_cx - 4, pwr_cy - 4, 8, 8), 4, panel_opaque);
+        frame.rect(Rect::new(pwr_cx - 2, pwr_cy - 7, 4, 4), panel_opaque);
+        frame.rounded(Rect::new(pwr_cx - 1, pwr_cy - 8, 2, 6), 1, fg);
 
-        // Bottom dock
+        // Bottom floating pill dock
         let left = layout.dock_button(0);
-        frame.rounded(Rect::new(left.x - 7, left.y - 7, 324, 66), 17, panel);
+        frame.glass_card(
+            Rect::new(left.x - 8, left.y - 7, 356, 56),
+            20,
+            island_fill,
+            island_border,
+        );
         for (index, action, label) in [
             (0, Action::Launcher, "Приложения"),
             (1, Action::Terminal, "Терминал"),
         ] {
             let r = layout.dock_button(index);
-            if hover == Some(action) || index == 0 && self.launcher {
-                frame.rounded(r, 11, Color { a: 44, ..accent });
+            let active = index == 0 && self.launcher;
+            if active {
+                frame.glass_card(r, 13, Color { a: 48, ..accent }, Color { a: 125, ..accent });
+            } else if hover == Some(action) {
+                frame.rounded(r, 13, Color { a: 32, ..accent });
+            } else {
+                frame.rounded(
+                    r,
+                    13,
+                    Color {
+                        a: 110,
+                        ..p.surface_alt
+                    },
+                );
             }
-            frame.rounded(Rect::new(r.x + 10, r.y + 10, 32, 32), 9, p.icon_bg);
+            frame.rounded(Rect::new(r.x + 8, r.y + 7, 28, 28), 9, p.icon_bg);
             if index == 0 {
                 for y in [0, 7] {
                     for x in [0, 7] {
-                        frame.rounded(Rect::new(r.x + 20 + x, r.y + 20 + y, 5, 5), 1, accent);
+                        frame.rounded(Rect::new(r.x + 16 + x, r.y + 15 + y, 5, 5), 1, accent);
                     }
                 }
             } else {
-                frame.text(r.x + 16, r.y + 32, 15.0, accent, ">_");
+                frame.text(r.x + 13, r.y + 26, 13.5, accent, ">_");
             }
-            frame.text(r.x + 51, r.y + 32, 15.0, fg, label);
+            frame.text(r.x + 45, r.y + 26, 14.0, fg, label);
+            if active || hover == Some(action) {
+                frame.rounded(
+                    Rect::new(
+                        r.x + r.width as i32 / 2 - 10,
+                        r.y + r.height as i32 - 3,
+                        20,
+                        3,
+                    ),
+                    1,
+                    accent,
+                );
+            }
         }
 
-        // Application launcher menu
+        // Application launcher menu (Overview card)
         if self.launcher && !self.lock.is_locked() {
             let app_count = self.apps.len();
             let r = layout.launcher(app_count);
-            frame.rounded(r, 16, Color { a: 248, ..panel });
-            frame.text(r.x + 19, r.y + 29, 16.0, fg, "Приложения");
+            frame.glass_card(r, 20, Color { a: 242, ..panel }, island_border);
+            frame.text(r.x + 18, r.y + 28, 15.0, fg, "Приложения");
+            frame.text(
+                r.x + r.width as i32 - 110,
+                r.y + 27,
+                11.0,
+                muted,
+                "Быстрый запуск",
+            );
             for (idx, action, label, shortcut) in [
                 (0, Action::Terminal, "Открыть терминал", "T"),
                 (1, Action::ControlCenter, "Центр управления", "C"),
@@ -817,29 +990,40 @@ impl Scene {
                 if highlighted {
                     frame.rounded(
                         item,
-                        9,
+                        12,
                         Color {
-                            a: if hover == Some(action) { 64 } else { 32 },
+                            a: if hover == Some(action) { 58 } else { 30 },
                             ..accent
                         },
                     );
+                } else {
+                    frame.rounded(
+                        item,
+                        12,
+                        Color {
+                            a: 110,
+                            ..p.surface_alt
+                        },
+                    );
                 }
-                frame.text(item.x + 12, item.y + 28, 15.0, fg, label);
-                frame.text(item.x + 280, item.y + 28, 14.0, accent, shortcut);
+                frame.text(item.x + 14, item.y + 26, 14.0, fg, label);
+                let badge = Rect::new(item.x + item.width as i32 - 34, item.y + 10, 24, 22);
+                frame.rounded(badge, 7, Color { a: 36, ..accent });
+                frame.text_centered(badge.x + 12, badge.y + 15, 11.5, accent, shortcut);
             }
             if app_count > 0 {
                 frame.rect(
-                    Rect::new(r.x + 16, r.y + 193, r.width - 32, 1),
-                    p.surface_elevated,
+                    Rect::new(r.x + 16, r.y + 197, r.width - 32, 1),
+                    island_border,
                 );
-                frame.text(r.x + 19, r.y + 209, 11.5, muted, "Установленные приложения");
+                frame.text(r.x + 18, r.y + 213, 11.5, muted, "Установленные приложения");
                 for (idx, app) in self.apps.iter().enumerate() {
                     let item = layout.launcher_app_item(app_count, idx);
                     let action = Action::LaunchApp(idx);
                     if hover == Some(action) {
-                        frame.rounded(item, 8, Color { a: 52, ..accent });
+                        frame.rounded(item, 10, Color { a: 52, ..accent });
                     } else {
-                        frame.rounded(item, 8, p.surface_alt);
+                        frame.rounded(item, 10, p.surface_alt);
                     }
                     frame.rounded(Rect::new(item.x + 10, item.y + 13, 8, 8), 4, accent);
                     frame.text_clipped(
@@ -890,15 +1074,16 @@ impl Scene {
         p: &ThemePalette,
     ) {
         let r = layout.power_menu();
-        frame.rounded(
+        frame.glass_card(
             r,
-            14,
+            18,
             Color {
-                a: 248,
+                a: 242,
                 ..p.surface
             },
+            Color { a: 110, ..p.border },
         );
-        frame.text(r.x + 16, r.y + 25, 14.0, p.muted, "Сеанс и питание");
+        frame.text(r.x + 16, r.y + 28, 13.5, p.muted, "Сеанс и питание");
 
         let items = [
             (0, Action::Lock, "Заблокировать", Some("L"), false),
@@ -993,22 +1178,23 @@ impl Scene {
         p: &ThemePalette,
     ) {
         let r = layout.control_center();
-        frame.rounded(
+        frame.glass_card(
             r,
-            14,
+            20,
             Color {
-                a: 248,
+                a: 242,
                 ..p.surface
             },
+            Color { a: 110, ..p.border },
         );
-        frame.text(r.x + 16, r.y + 26, 14.5, p.fg, "Центр управления");
+        frame.text(r.x + 16, r.y + 28, 14.5, p.fg, "Центр управления");
         if let Some(os_name) = &self.status.current.os_name {
-            frame.text_clipped(r.x + 188, r.y + 26, 136, 11.5, p.muted, os_name);
+            frame.text_clipped(r.x + 190, r.y + 28, 136, 11.5, p.muted, os_name);
         }
 
         // Audio controls card
         let audio_card = layout.cc_audio_card();
-        frame.rounded(audio_card, 10, p.surface_alt);
+        frame.rounded(audio_card, 14, p.surface_alt);
         let (vol_pct, muted) = match &self.status.current.audio {
             Some(a) => (a.percent, a.muted),
             None => (0, true),
@@ -1041,6 +1227,13 @@ impl Scene {
                 3,
                 if muted { p.muted } else { p.accent },
             );
+            let thumb_x = (audio_card.x + 12 + fill_w as i32 - 6)
+                .clamp(audio_card.x + 10, audio_card.x + 12 + bar_w as i32 - 12);
+            frame.rounded(
+                Rect::new(thumb_x, audio_card.y + 27, 12, 12),
+                6,
+                if muted { p.muted } else { p.fg },
+            );
         }
 
         let mute_lbl = if muted {
@@ -1065,7 +1258,7 @@ impl Scene {
 
         // Brightness controls card (`backlight(8)` on FreeBSD)
         let bright_card = layout.cc_brightness_card();
-        frame.rounded(bright_card, 10, p.surface_alt);
+        frame.rounded(bright_card, 14, p.surface_alt);
         let (bright_pct, bright_label) = match self.status.current.brightness {
             Some(pct) => (pct, format!("{pct}%")),
             None => (0, "Нет датчика".to_owned()),
@@ -1102,6 +1295,9 @@ impl Scene {
                 3,
                 p.warn,
             );
+            let thumb_x = (bright_card.x + 12 + b_fill_w as i32 - 6)
+                .clamp(bright_card.x + 10, bright_card.x + 12 + b_bar_w as i32 - 12);
+            frame.rounded(Rect::new(thumb_x, bright_card.y + 26, 12, 12), 6, p.fg);
         }
         for (btn, action, lbl) in [
             (layout.cc_bright_down(), Action::BrightnessDown, "−10%"),
@@ -1119,7 +1315,7 @@ impl Scene {
 
         // Network, Battery, RAM & Uptime card
         let sys_card = layout.cc_system_card();
-        frame.rounded(sys_card, 10, p.surface_alt);
+        frame.rounded(sys_card, 14, p.surface_alt);
 
         let (net_dot, net_text) = match &self.status.current.network {
             Some(n) if n.connected && n.is_wifi => (p.ok, format!("Wi-Fi · {}", n.iface)),
@@ -1314,7 +1510,7 @@ impl Scene {
 
         let shift = self.lock.oled_shift(self.theme, now);
         let card = layout.lock_card(shift);
-        frame.rounded(card, 18, p.lock_card);
+        frame.glass_card(card, 22, p.lock_card, Color { a: 120, ..p.border });
 
         let (time_str, date_str) = self.lock.format_now();
         let card_cx = card.x + card.width as i32 / 2;
@@ -1440,6 +1636,16 @@ impl Frame<'_> {
 
     fn rect(&mut self, rect: Rect, color: Color) {
         self.canvas.rect(self.layout.rect(rect), color);
+    }
+
+    fn glass_card(&mut self, rect: Rect, radius: i32, fill: Color, border: Color) {
+        let shadow = Rect::new(rect.x, rect.y + 2, rect.width, rect.height);
+        self.rounded(shadow, radius, Color::rgba(0, 0, 0, 44));
+        self.rounded(rect, radius, border);
+        if rect.width > 2 && rect.height > 2 {
+            let inner = Rect::new(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2);
+            self.rounded(inner, (radius - 1).max(0), fill);
+        }
     }
 
     fn rounded(&mut self, rect: Rect, radius: i32, color: Color) {

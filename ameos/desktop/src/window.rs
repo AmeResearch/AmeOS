@@ -61,14 +61,15 @@ struct View {
 
 impl View {
     fn new(event_loop: &ActiveEventLoop) -> Result<Self, Box<dyn Error>> {
-        let window = Rc::new(
-            event_loop.create_window(
-                Window::default_attributes()
-                    .with_title("AmeDE")
-                    .with_inner_size(LogicalSize::new(1100.0, 700.0))
-                    .with_min_inner_size(LogicalSize::new(640.0, 420.0)),
-            )?,
-        );
+        let windowed = std::env::var_os("AMEDE_WINDOWED").is_some();
+        let mut attrs = Window::default_attributes()
+            .with_title("AmeDE")
+            .with_inner_size(LogicalSize::new(1100.0, 700.0))
+            .with_min_inner_size(LogicalSize::new(640.0, 420.0));
+        if !windowed {
+            attrs = attrs.with_decorations(false).with_maximized(true);
+        }
+        let window = Rc::new(event_loop.create_window(attrs)?);
         let context = softbuffer::Context::new(Rc::clone(&window))?;
         let surface = softbuffer::Surface::new(&context, Rc::clone(&window))?;
         window.request_redraw();
