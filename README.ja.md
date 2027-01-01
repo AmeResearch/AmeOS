@@ -7,6 +7,24 @@ AmeOS は、独自のデスクトップ環境 AmeDE（トップバー、ドッ�
 および Amaterasu・Sakura・OLED テーマ）のコンセプトを中心に構築された、
 FreeBSD ベースの実験的なデスクトップ OS です。
 
+<p align="center">
+  <img src="ameos/previews/sakura.png" alt="Sakura テーマの AmeDE" width="100%">
+</p>
+
+<details>
+<summary>スクリーンショット</summary>
+
+<p align="center">
+  <img src="ameos/previews/amaterasu.png" alt="Amaterasu テーマの AmeDE" width="49%">
+  <img src="ameos/previews/oled.png" alt="OLED テーマの AmeDE" width="49%">
+</p>
+<p align="center">
+  <img src="ameos/previews/control.png" alt="AmeDE のコントロールセンター" width="49%">
+  <img src="ameos/previews/launcher.png" alt="AmeDE のアプリケーションランチャー" width="49%">
+</p>
+
+</details>
+
 **現在の段階：実用レベルに近い半コンソールプロトタイプ。** コンパクトプロファイルの
 フルビルドは完了しており、userland・GENERIC カーネル・ISO/USB インストールメディアが
 生成され、チェックサム検証済みです。メディア起動、BIOS/UFS 環境でのオフラインインストール、
