@@ -7,6 +7,24 @@ AmeOS — экспериментальная настольная система
 собственного окружения AmeDE: верхняя панель, док, быстрый терминал и темы
 Amaterasu, Sakura и OLED.
 
+<p align="center">
+  <img src="ameos/previews/sakura.png" alt="AmeDE в теме Sakura" width="100%">
+</p>
+
+<details>
+<summary>Скриншоты</summary>
+
+<p align="center">
+  <img src="ameos/previews/amaterasu.png" alt="AmeDE в теме Amaterasu" width="49%">
+  <img src="ameos/previews/oled.png" alt="AmeDE в теме OLED" width="49%">
+</p>
+<p align="center">
+  <img src="ameos/previews/control.png" alt="Центр управления AmeDE" width="49%">
+  <img src="ameos/previews/launcher.png" alt="Меню приложений AmeDE" width="49%">
+</p>
+
+</details>
+
 **Стадия: относительно рабочий полуконсольный прототип.** Полная сборка компактного профиля
 завершена; userland, GENERIC и ISO/USB-носители созданы и проверены по
 контрольным суммам. Проверены загрузка носителей, офлайн-установка BIOS/UFS

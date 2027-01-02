@@ -7,6 +7,24 @@ AmeOS is an experimental FreeBSD-based desktop operating system built around
 the custom AmeDE desktop environment: top bar, dock, quick terminal, and the
 Amaterasu, Sakura, and OLED themes.
 
+<p align="center">
+  <img src="ameos/previews/sakura.png" alt="AmeDE in the Sakura theme" width="100%">
+</p>
+
+<details>
+<summary>Screenshots</summary>
+
+<p align="center">
+  <img src="ameos/previews/amaterasu.png" alt="AmeDE in the Amaterasu theme" width="49%">
+  <img src="ameos/previews/oled.png" alt="AmeDE in the OLED theme" width="49%">
+</p>
+<p align="center">
+  <img src="ameos/previews/control.png" alt="AmeDE control center" width="49%">
+  <img src="ameos/previews/launcher.png" alt="AmeDE application launcher" width="49%">
+</p>
+
+</details>
+
 **Stage: functional semi-console prototype.** A full build of the compact
 profile has been completed; userland, the GENERIC kernel, and ISO/USB media
 were built and checksum-verified. Media boot, offline BIOS/UFS installation,
