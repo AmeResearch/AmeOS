@@ -154,10 +154,16 @@ verify_release() {
     [ -f CHECKSUM.SHA256.sig ] && [ -s CHECKSUM.SHA256.sig ] ||
         fail "missing or empty CHECKSUM.SHA256.sig in $artifacts_dir"
     "$signify_path" -C -p "$pubkey" -x CHECKSUM.SHA256.sig
-    if [ -e CHECKSUM.SHA512.sig ] || [ -L CHECKSUM.SHA512.sig ]; then
+    if [ -e CHECKSUM.SHA512 ] || [ -L CHECKSUM.SHA512 ] ||
+        [ -e CHECKSUM.SHA512.sig ] || [ -L CHECKSUM.SHA512.sig ]; then
         [ -f CHECKSUM.SHA512.sig ] && [ -s CHECKSUM.SHA512.sig ] ||
             fail "invalid CHECKSUM.SHA512.sig in $artifacts_dir"
         "$signify_path" -C -p "$pubkey" -x CHECKSUM.SHA512.sig
+        if [ -e CHECKSUM.SHA512 ] || [ -L CHECKSUM.SHA512 ]; then
+            [ -f CHECKSUM.SHA512 ] || fail 'CHECKSUM.SHA512 must be a regular file'
+            tail -n +3 CHECKSUM.SHA512.sig | cmp -s - CHECKSUM.SHA512 ||
+                fail 'CHECKSUM.SHA512 differs from the signed manifest'
+        fi
     fi
     printf 'ame-update: verified signatures and artifact checksums in %s\n' "$artifacts_dir"
 }

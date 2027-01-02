@@ -110,6 +110,10 @@ sign)
     [ -f "$seckey" ] || fail "secret key not found: $seckey"
     [ -d "$artifacts_dir" ] || fail "artifacts directory not found: $artifacts_dir"
     [ -s "$artifacts_dir/CHECKSUM.SHA256" ] || fail "missing or empty CHECKSUM.SHA256 in $artifacts_dir"
+    if [ -e "$artifacts_dir/CHECKSUM.SHA512" ] || [ -L "$artifacts_dir/CHECKSUM.SHA512" ]; then
+        [ -f "$artifacts_dir/CHECKSUM.SHA512" ] && [ -s "$artifacts_dir/CHECKSUM.SHA512" ] ||
+            fail "invalid or empty CHECKSUM.SHA512 in $artifacts_dir"
+    fi
     require_signify
 
     sign_one() {
@@ -146,10 +150,16 @@ verify)
     (
         CDPATH= cd -- "$artifacts_dir"
         "$signify_resolved" -C -p "$pub_abs" -x CHECKSUM.SHA256.sig
-        if [ -e CHECKSUM.SHA512.sig ] || [ -L CHECKSUM.SHA512.sig ]; then
+        if [ -e CHECKSUM.SHA512 ] || [ -L CHECKSUM.SHA512 ] ||
+            [ -e CHECKSUM.SHA512.sig ] || [ -L CHECKSUM.SHA512.sig ]; then
             [ -f CHECKSUM.SHA512.sig ] && [ -s CHECKSUM.SHA512.sig ] || \
                 fail "invalid or empty CHECKSUM.SHA512.sig in $artifacts_dir"
             "$signify_resolved" -C -p "$pub_abs" -x CHECKSUM.SHA512.sig
+            if [ -e CHECKSUM.SHA512 ] || [ -L CHECKSUM.SHA512 ]; then
+                [ -f CHECKSUM.SHA512 ] || fail 'CHECKSUM.SHA512 must be a regular file'
+                tail -n +3 CHECKSUM.SHA512.sig | cmp -s - CHECKSUM.SHA512 ||
+                    fail 'CHECKSUM.SHA512 differs from the signed manifest'
+            fi
         fi
     )
     printf 'sign-release: verified signatures and artifact checksums in %s\n' "$artifacts_dir"

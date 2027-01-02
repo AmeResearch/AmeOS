@@ -6,7 +6,7 @@
 # Default hostname only when /etc/rc.conf has not already configured one.
 : "${hostname:=ameos}"
 
-# Keep /var/run/os-release from being overwritten with stock FreeBSD metadata
+# Do not generate stock /var/run/os-release; AmeOS ships /etc/os-release.
 osrelease_enable="NO"
 
 # Clock

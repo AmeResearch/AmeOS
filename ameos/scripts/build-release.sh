@@ -14,7 +14,7 @@ usage()
 	cat <<'EOF'
 Usage: sh ameos/scripts/build-release.sh [--plan|--check] [--profile NAME] [--jobs N]
            [--packages-dir DIR | --no-stage-packages] [--with-rust-bins]
-           [--sign-key PATH] --workdir /new/path
+           [--sign-key PATH [--sign-pubkey PATH]] --workdir /new/path
 
   --plan               Show inputs and stages without creating files (any POSIX host).
   --check              Check native FreeBSD tools and resources without building.
@@ -24,6 +24,7 @@ Usage: sh ameos/scripts/build-release.sh [--plan|--check] [--profile NAME] [--jo
   --no-stage-packages  Skip fetching pkg archives during a desktop build (offline media).
   --with-rust-bins     Compile and bundle ame-loader (and amede on desktop) into overlay.tar.
   --sign-key PATH      Sign CHECKSUM.SHA256/SHA512 with signify(1) using secret key PATH.
+  --sign-pubkey PATH   Verify the signed artifacts with PATH (default: replace .sec with .pub).
   --workdir            New, absolute directory outside the source checkout.
   --help               Show this help.
 
@@ -41,13 +42,14 @@ packages_dir=
 no_stage_packages=no
 with_rust_bins=no
 sign_key=
+sign_pubkey=
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 	--plan) plan=yes; shift ;;
 	--check) check=yes; shift ;;
 	--no-stage-packages) no_stage_packages=yes; shift ;;
 	--with-rust-bins) with_rust_bins=yes; shift ;;
-	--jobs|--workdir|--profile|--packages-dir|--sign-key)
+	--jobs|--workdir|--profile|--packages-dir|--sign-key|--sign-pubkey)
 		[ "$#" -ge 2 ] || fail "missing value for $1"
 		case "$1" in
 		--jobs) jobs=$2 ;;
@@ -58,6 +60,7 @@ while [ "$#" -gt 0 ]; do
 			[ -n "$2" ] || fail 'missing value for --sign-key'
 			sign_key=$2
 			;;
+		--sign-pubkey) [ -n "$2" ] || fail 'missing value for --sign-pubkey'; sign_pubkey=$2 ;;
 		esac
 		shift 2
 		;;
@@ -92,9 +95,11 @@ scriptdir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(CDPATH= cd -- "$scriptdir/../.." && pwd -P)
 case "$root" in *[!a-zA-Z0-9_./-]*) fail 'source path must not contain spaces or shell metacharacters' ;; esac
 case "$workdir/" in "$root/"*) fail 'workdir must be outside the source checkout' ;; esac
+. "$scriptdir/desktop-packages-lib.sh"
 command -v git >/dev/null 2>&1 || fail 'git is required'
 [ "$(git -C "$root" rev-parse --show-prefix)" = '' ] || fail 'expected a repository root'
 
+[ -n "$sign_key" ] || [ -z "$sign_pubkey" ] || fail '--sign-pubkey requires --sign-key'
 if [ -n "$sign_key" ]; then
 	case "$sign_key" in
 	/*) ;;
@@ -110,6 +115,11 @@ if [ -n "$sign_key" ]; then
 	case "$sign_key" in
 	"$root/"*|"$workdir/"*) fail '--sign-key must be stored outside the source checkout and workdir' ;;
 	esac
+	if [ -z "$sign_pubkey" ]; then
+		sign_pubkey="${sign_key%.sec}.pub"
+	fi
+	case "$sign_pubkey" in /*) ;; *) fail '--sign-pubkey must be an absolute path' ;; esac
+	[ -f "$sign_pubkey" ] || fail "signing public key not found: $sign_pubkey"
 fi
 
 base=$(cat "$root/ameos/base-revision")
@@ -129,23 +139,8 @@ pkg_abi="${PKG_ABI:-}"
 pkg_repo_branch="${PKG_REPO_BRANCH:-}"
 pkg_manifest="$root/ameos/packages/$profile.pkglist"
 if [ "$with_packages" = yes ]; then
-	[ -n "$pkg_abi" ]         || fail 'desktop profile requires PKG_ABI'
-	[ -n "$pkg_repo_branch" ] || fail 'desktop profile requires PKG_REPO_BRANCH'
-	[ -f "$pkg_manifest" ]    || fail "desktop profile requires package manifest: $pkg_manifest"
-	case "$pkg_abi" in *[!A-Za-z0-9:._-]*) fail "invalid PKG_ABI: $pkg_abi" ;; esac
-	case "$pkg_repo_branch" in *[!A-Za-z0-9._-]*) fail "invalid PKG_REPO_BRANCH: $pkg_repo_branch" ;; esac
-	# Validate manifest entries upfront (reject empty manifests and option-like names).
-	manifest_count=0
-	while IFS= read -r mline || [ -n "$mline" ]; do
-		case "$mline" in
-		''|[[:space:]]*|'#'*) continue ;;
-		esac
-		case "$mline" in
-		-*|*[!A-Za-z0-9+_.-]*) fail "invalid package name in $pkg_manifest: $mline" ;;
-		esac
-		manifest_count=$((manifest_count + 1))
-	done < "$pkg_manifest"
-	[ "$manifest_count" -gt 0 ] || fail "package manifest is empty: $pkg_manifest"
+	validate_desktop_package_profile
+	read_desktop_package_manifest "$pkg_manifest"
 	if [ -n "$packages_dir" ]; then
 		case "$packages_dir" in
 		/*) ;;
@@ -222,7 +217,7 @@ Source date epoch: $epoch
 Target/kernel: $TARGET/$TARGET_ARCH/$KERNCONF
 Base system version: $freebsd_type $freebsd_revision-$freebsd_branch
 Release filename prefix: $release
-Overlay: ameos/overlay/ applied via apply-overlay.sh
+Overlay: rendered to $release-overlay.tar (apply manually after install)
 Work directory: $workdir
 Artifacts: $workdir/artifacts
 Jobs: $jobs
@@ -253,6 +248,9 @@ for tool in make tar sha256 sha512 makefs mkimg etdump df awk sysctl swapinfo; d
 done
 if [ "$with_packages" = yes ]; then
 	command -v mtree >/dev/null 2>&1 || fail 'missing host tool: mtree'
+	if [ "$no_stage_packages" = no ]; then
+		command -v openssl >/dev/null 2>&1 || fail 'missing host tool: openssl (required for offline package repositories)'
+	fi
 	if [ "$no_stage_packages" = no ] && [ -z "$packages_dir" ]; then
 		command -v pkg >/dev/null 2>&1 || fail 'missing host tool: pkg (or pass --packages-dir / --no-stage-packages)'
 		pkg -N >/dev/null 2>&1 || fail 'pkg is not bootstrapped on this build host; run pkg bootstrap first or pass --packages-dir / --no-stage-packages'
@@ -331,15 +329,17 @@ release_make()
 {
 	# Always disable upstream ports, pkgbase, and upstream release/Makefile pkg
 	# installs: AmeOS stages and embeds its own validated desktop package repo.
+	# Export only the full install media; the network installers lack the payload.
 	make -C "$src/release" __MAKE_CONF=/dev/null \
 	    SRCCONF="$src/ameos/profiles/$profile.src.conf" \
 	    TARGET="$TARGET" TARGET_ARCH="$TARGET_ARCH" KERNCONF="$KERNCONF" \
-	    SOURCE_DATE_EPOCH="$epoch" PKG_TIMESTAMP="$epoch" \
+	    SOURCE_DATE_EPOCH="$epoch" \
 	    NOSRC=yes NOPORTS=yes NOPKG=yes NOPKGBASE=yes \
 	    WITH_DVD= WITH_VMIMAGES= WITH_CLOUDWARE= WITH_OCIIMAGES= \
 	    WITH_COMPRESSED_IMAGES= WITH_COMPRESSED_VMIMAGES= \
 	    TYPE="$freebsd_type" REVISION="$freebsd_revision" BRANCH="$freebsd_branch" \
-	    NO_ROOT=yes WITHOUT_QEMU=yes OSRELEASE="$release" "$@"
+	    NO_ROOT=yes WITHOUT_QEMU=yes OSRELEASE="$release" \
+	    'IMAGES=disc1.iso memstick.img' "$@"
 }
 
 stage_overlay()
@@ -359,10 +359,10 @@ stage_overlay()
 		if [ "$with_packages" != yes ] || [ "$no_stage_packages" = yes ] || [ -n "$packages_dir" ]; then
 			rust_offline_flag=--offline
 		fi
-		sh "$src/ameos/scripts/build-loader.sh" $rust_offline_flag \
+		sh "$src/ameos/scripts/build-loader.sh" ${rust_offline_flag:+"$rust_offline_flag"} \
 			--destdir "$workdir/overlay" > "$workdir/rust-bins.log" 2>&1
 		if [ "$with_packages" = yes ]; then
-			sh "$src/ameos/scripts/build-desktop.sh" $rust_offline_flag \
+			sh "$src/ameos/scripts/build-desktop.sh" ${rust_offline_flag:+"$rust_offline_flag"} \
 				--destdir "$workdir/overlay" >> "$workdir/rust-bins.log" 2>&1
 		fi
 	fi
@@ -438,6 +438,7 @@ if [ "$with_packages" = yes ]; then
 	chmod 644 "$media_payload/overlay.tar"
 	cp "$src/ameos/scripts/install-desktop-packages.sh" "$media_payload/install-desktop-packages.sh"
 	chmod 755 "$media_payload/install-desktop-packages.sh"
+	install -m 644 "$src/ameos/scripts/desktop-packages-lib.sh" "$media_payload/desktop-packages-lib.sh"
 	cp "$src/ameos/packages/$profile.pkglist" "$media_payload/$profile.pkglist"
 	chmod 644 "$media_payload/$profile.pkglist"
 	cat > "$media_payload/profile.env" <<EOF
@@ -485,10 +486,13 @@ fi
 
 (
 	cd "$workdir/artifacts"
-	sha256 "$release"-* > CHECKSUM.SHA256
-	sha512 "$release"-* > CHECKSUM.SHA512
+	set -- "$release"-*
+	[ ! -d ftp ] || set -- "$@" ftp/MANIFEST
+	sha256 "$@" > CHECKSUM.SHA256
+	sha512 "$@" > CHECKSUM.SHA512
 )
 if [ -n "$sign_key" ]; then
 	sh "$src/ameos/scripts/sign-release.sh" --sign --seckey "$sign_key" --artifacts-dir "$workdir/artifacts"
+	sh "$src/ameos/scripts/sign-release.sh" --verify --pubkey "$sign_pubkey" --artifacts-dir "$workdir/artifacts"
 fi
 printf 'Release media created in %s/artifacts; boot testing is still required.\n' "$workdir"

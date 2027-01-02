@@ -3,8 +3,9 @@
 //!
 //! Authentication supports two modes without requiring root privileges:
 //! - Passcode mode: configured via `AMEDE_LOCK_PASSCODE` (hashed in memory on
-//!   startup) or a salted SHA-256 hash stored at
-//!   `$XDG_CONFIG_HOME/amede/lock.hash` (`v1$<hex-salt>$<hex-sha256>`).
+//!   startup) or a salted Argon2id hash stored at
+//!   `$XDG_CONFIG_HOME/amede/lock.hash` (`v2$<hex-salt>$<hex-digest>`).
+//!   Legacy `v1` hashes still work; run `amede --set-passcode` to replace one.
 //! - Prototype quick-lock mode: when no passcode is configured, locking still
 //!   shields the desktop and blocks all desktop shortcuts/clicks until the user
 //!   explicitly unlocks (Enter or Unlock button).
@@ -13,18 +14,20 @@
 //! compositor grabs belong to the next security hardening milestone.
 
 use crate::scene::Theme;
+use argon2::{Algorithm, Argon2, Params, Version};
 use std::{
     fs, io,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use subtle::ConstantTimeEq;
 
 pub const DEFAULT_IDLE_DIM_SECS: u64 = 180;
 pub const DEFAULT_IDLE_LOCK_SECS: u64 = 300;
 pub const DEFAULT_OLED_BLANK_SECS: u64 = 60;
 pub const OLED_PIXEL_SHIFT_SECS: u64 = 30;
 pub const MAX_PASSCODE_LEN: usize = 64;
-const HASH_ITERATIONS: u32 = 4096;
+const LEGACY_HASH_ITERATIONS: u32 = 4096;
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
 const BACKOFF_THRESHOLD: u32 = 3;
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
@@ -86,41 +89,69 @@ impl IdlePolicy {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaltedHash {
+    version: HashVersion,
     salt: [u8; 16],
     digest: [u8; 32],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HashVersion {
+    V1,
+    V2,
+}
+
 impl SaltedHash {
     pub fn from_passcode(passcode: &str, salt: [u8; 16]) -> Self {
-        let digest = derive_key(passcode.as_bytes(), &salt);
-        Self { salt, digest }
+        let digest = derive_argon2id(passcode.as_bytes(), &salt);
+        Self {
+            version: HashVersion::V2,
+            salt,
+            digest,
+        }
     }
 
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub fn verify(&self, candidate: &str) -> bool {
-        let actual = derive_key(candidate.as_bytes(), &self.salt);
-        ct_eq(&self.digest, &actual)
+        let actual = match self.version {
+            HashVersion::V1 => derive_legacy_key(candidate.as_bytes(), &self.salt),
+            HashVersion::V2 => derive_argon2id(candidate.as_bytes(), &self.salt),
+        };
+        bool::from(self.digest.ct_eq(&actual))
     }
 
     pub fn format(&self) -> String {
-        format!("v1${}${}", encode_hex(&self.salt), encode_hex(&self.digest))
+        let prefix = match self.version {
+            HashVersion::V1 => "v1",
+            HashVersion::V2 => "v2",
+        };
+        format!(
+            "{prefix}${}${}",
+            encode_hex(&self.salt),
+            encode_hex(&self.digest)
+        )
     }
 
     pub fn parse(line: &str) -> Option<Self> {
         let mut parts = line.trim().split('$');
-        if parts.next()? != "v1" {
-            return None;
-        }
+        let version = match parts.next()? {
+            "v1" => HashVersion::V1,
+            "v2" => HashVersion::V2,
+            _ => return None,
+        };
         let salt_hex = parts.next()?;
         let digest_hex = parts.next()?;
-        if parts.next().is_some() {
+        if salt_hex.len() != 32 || digest_hex.len() != 64 || parts.next().is_some() {
             return None;
         }
         let salt_bytes = decode_hex(salt_hex)?;
         let digest_bytes = decode_hex(digest_hex)?;
         let salt: [u8; 16] = salt_bytes.try_into().ok()?;
         let digest: [u8; 32] = digest_bytes.try_into().ok()?;
-        Some(Self { salt, digest })
+        Some(Self {
+            version,
+            salt,
+            digest,
+        })
     }
 }
 
@@ -131,6 +162,7 @@ pub struct LockScreen {
     last_observed_idle: IdleState,
     policy: IdlePolicy,
     passcode_hash: Option<SaltedHash>,
+    passcode_unavailable: bool,
     env_passcode: bool,
     hash_path: Option<PathBuf>,
     input: String,
@@ -175,6 +207,7 @@ impl LockScreen {
             last_observed_idle: IdleState::Active,
             policy,
             passcode_hash,
+            passcode_unavailable: false,
             env_passcode: true,
             hash_path: None,
             input: String::new(),
@@ -191,7 +224,7 @@ impl LockScreen {
     }
 
     pub fn requires_passcode(&self) -> bool {
-        self.passcode_hash.is_some()
+        self.passcode_unavailable || self.passcode_hash.is_some()
     }
 
     pub fn input_len(&self) -> usize {
@@ -225,16 +258,11 @@ impl LockScreen {
         match load_passcode_hash_from(path) {
             Ok(updated) => {
                 self.passcode_hash = updated;
+                self.passcode_unavailable = false;
             }
             Err(err) => {
                 eprintln!("AmeDE: {err}");
-                if self.passcode_hash.is_none() {
-                    // Fail closed: prevent silent Enter-to-unlock when lock.hash is broken.
-                    self.passcode_hash = Some(SaltedHash {
-                        salt: generate_ephemeral_salt(),
-                        digest: sha256(&generate_ephemeral_salt()),
-                    });
-                }
+                self.passcode_unavailable = self.passcode_hash.is_none();
                 self.status_message = Some("Ошибка чтения lock.hash".to_owned());
             }
         }
@@ -326,7 +354,7 @@ impl LockScreen {
         }
 
         let ok = match &self.passcode_hash {
-            None => true,
+            None => !self.passcode_unavailable,
             Some(hash) => hash.verify(&self.input),
         };
         self.clear_input();
@@ -576,7 +604,9 @@ pub fn save_passcode_hash_to(path: &Path, hash: &SaltedHash) -> io::Result<()> {
     // pre-existing symlink or inherit broader permissions.
     let mut created: Option<(PathBuf, fs::File)> = None;
     for _ in 0..8 {
-        let nonce = encode_hex(&generate_ephemeral_salt()[..8]);
+        let mut nonce = [0u8; 8];
+        getrandom::fill(&mut nonce).map_err(|err| io::Error::other(err.to_string()))?;
+        let nonce = encode_hex(&nonce);
         let tmp_path = path.with_file_name(format!(".{base_name}.tmp.{nonce}"));
         let mut opts = fs::OpenOptions::new();
         opts.write(true).create_new(true);
@@ -614,7 +644,7 @@ pub fn save_passcode_hash_to(path: &Path, hash: &SaltedHash) -> io::Result<()> {
 /// atomically (0600 on Unix) to `path`.
 pub fn set_passcode_to(path: &Path, passcode: &str) -> Result<(), String> {
     validate_passcode(passcode)?;
-    let salt = generate_ephemeral_salt();
+    let salt = generate_salt()?;
     let hash = SaltedHash::from_passcode(passcode, salt);
     save_passcode_hash_to(path, &hash)
         .map_err(|err| format!("failed to write {}: {err}", path.display()))
@@ -630,30 +660,11 @@ pub fn clear_passcode_at(path: &Path) -> Result<bool, String> {
     }
 }
 
-fn generate_ephemeral_salt() -> [u8; 16] {
-    let mut entropy = Vec::with_capacity(64);
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        if let Ok(mut urandom) = fs::File::open("/dev/urandom") {
-            let mut buf = [0u8; 32];
-            if urandom.read_exact(&mut buf).is_ok() {
-                entropy.extend_from_slice(&buf);
-            }
-        }
-    }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    entropy.extend_from_slice(&nanos.to_le_bytes());
-    entropy.extend_from_slice(&std::process::id().to_le_bytes());
-    let stack_marker = 0u8;
-    entropy.extend_from_slice(&(&stack_marker as *const u8 as usize).to_le_bytes());
-    let digest = sha256(&entropy);
+fn generate_salt() -> Result<[u8; 16], String> {
     let mut salt = [0u8; 16];
-    salt.copy_from_slice(&digest[..16]);
-    salt
+    getrandom::fill(&mut salt)
+        .map_err(|err| format!("cannot generate lock passcode salt: {err}"))?;
+    Ok(salt)
 }
 
 fn load_passcode_hash_with_source() -> Result<(Option<SaltedHash>, bool, Option<PathBuf>), String> {
@@ -664,7 +675,7 @@ fn load_passcode_hash_with_source() -> Result<(Option<SaltedHash>, bool, Option<
         if !pass.is_empty() {
             validate_passcode(&pass)
                 .map_err(|reason| format!("invalid AMEDE_LOCK_PASSCODE: {reason}"))?;
-            let salt = generate_ephemeral_salt();
+            let salt = generate_salt()?;
             return Ok((Some(SaltedHash::from_passcode(&pass, salt)), true, None));
         }
     }
@@ -806,14 +817,24 @@ pub fn parse_tzif_offset_secs(data: &[u8], utc_secs: i64) -> Option<i64> {
     Some(i64::from(utoff))
 }
 
-// ── Pure-Rust FIPS 180-4 SHA-256 & constant-time compare ─────────────────────
+fn derive_argon2id(passcode: &[u8], salt: &[u8; 16]) -> [u8; 32] {
+    let mut digest = [0u8; 32];
+    // These parameters are part of the v2 file format.
+    let params =
+        Params::new(19 * 1024, 2, 1, Some(digest.len())).expect("valid Argon2id parameters");
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(passcode, salt, &mut digest)
+        .expect("validated passcode and fixed salt and digest sizes");
+    digest
+}
 
-fn derive_key(passcode: &[u8], salt: &[u8; 16]) -> [u8; 32] {
+// Only used to verify existing v1 passcode files.
+fn derive_legacy_key(passcode: &[u8], salt: &[u8; 16]) -> [u8; 32] {
     let mut initial = Vec::with_capacity(salt.len() + passcode.len());
     initial.extend_from_slice(salt);
     initial.extend_from_slice(passcode);
     let mut state = sha256(&initial);
-    for round in 0..HASH_ITERATIONS {
+    for round in 0..LEGACY_HASH_ITERATIONS {
         let mut buf = [0u8; 32 + 16 + 4];
         buf[..32].copy_from_slice(&state);
         buf[32..48].copy_from_slice(salt);
@@ -821,15 +842,6 @@ fn derive_key(passcode: &[u8], salt: &[u8; 16]) -> [u8; 32] {
         state = sha256(&buf);
     }
     state
-}
-
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
-fn ct_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -972,13 +984,24 @@ mod tests {
         let salt = [0x11u8; 16];
         let hash = SaltedHash::from_passcode("s3cr3t", salt);
         let text = hash.format();
-        let parsed = SaltedHash::parse(&text).expect("valid v1 hash");
+        assert!(text.starts_with("v2$"));
+        let parsed = SaltedHash::parse(&text).expect("valid v2 hash");
         assert_eq!(parsed, hash);
         assert!(parsed.verify("s3cr3t"));
         assert!(!parsed.verify("wrong"));
         assert!(!parsed.verify(""));
         assert!(SaltedHash::parse("v2$00$00").is_none());
         assert!(SaltedHash::parse("v1$zz$00").is_none());
+    }
+
+    #[test]
+    fn legacy_passcode_hash_still_verifies() {
+        let text = "v1$11111111111111111111111111111111$5dc0f6dce4102cf6952d5f53a5a3a92cdb2958249d0ce830b3f33cab22dbf6f2";
+        let hash = SaltedHash::parse(text).expect("valid v1 hash");
+        assert_eq!(hash.format(), text);
+        assert!(hash.verify("s3cr3t"));
+        assert!(!hash.verify("wrong"));
+        assert!(SaltedHash::parse(&text.replacen("v1", "v3", 1)).is_none());
     }
 
     #[test]
@@ -1228,7 +1251,14 @@ mod tests {
         screen.env_passcode = false;
         screen.hash_path = Some(hash_path.clone());
 
-        // Initially no hash file -> quick-lock
+        // A broken file must fail closed even without a cached hash.
+        fs::write(&hash_path, "corrupt\n").unwrap();
+        screen.lock(t0);
+        assert!(screen.requires_passcode());
+        assert_eq!(screen.submit(t0), UnlockResult::WrongPasscode);
+
+        // Missing hash file -> quick-lock
+        clear_passcode_at(&hash_path).unwrap();
         screen.lock(t0);
         assert!(!screen.requires_passcode());
         assert_eq!(screen.submit(t0), UnlockResult::Unlocked);

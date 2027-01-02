@@ -32,15 +32,26 @@ cargo build --locked --release -j 2 -p amede
 
 echo "=== amede preview (sakura) ==="
 AMEDE_FONT="$FONT_PATH" \
-  cargo run --locked --release -j 2 -p amede --no-default-features -- \
+  "$CARGO_TARGET_DIR/release/amede" \
     --theme sakura --preview "$OUTPUT_DIR/sakura.png"
 echo "Preview saved: $OUTPUT_DIR/sakura.png"
 
 echo "=== Wayland check: weston headless ==="
 if command -v weston > /dev/null 2>&1; then
-    XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/xdg-$(id -u)}"
-    mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+    WESTON_PID=
+    AMEDE_PID=
+    XDG_RUNTIME_DIR=$(mktemp -d "${TMPDIR:-/tmp}/ameos-weston.XXXXXX")
     export XDG_RUNTIME_DIR
+    cleanup_wayland() {
+        for pid in "$AMEDE_PID" "$WESTON_PID"; do
+            [ -n "$pid" ] || continue
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+        done
+        rm -rf "$XDG_RUNTIME_DIR"
+    }
+    trap cleanup_wayland EXIT
+    trap 'exit 1' HUP INT TERM
 
     # Start headless weston in the background
     weston --backend=headless-backend.so --renderer=pixman \
@@ -58,10 +69,14 @@ if command -v weston > /dev/null 2>&1; then
     if [ -S "$XDG_RUNTIME_DIR/wayland-0" ]; then
         echo "Wayland compositor ready at $XDG_RUNTIME_DIR/wayland-0"
         WAYLAND_DISPLAY=wayland-0 AMEDE_FONT="$FONT_PATH" \
-            timeout 10 "$CARGO_TARGET_DIR/release/amede" \
+            "$CARGO_TARGET_DIR/release/amede" \
             > "$OUTPUT_DIR/amede-wayland.log" 2>&1 &
         AMEDE_PID=$!
         sleep 5
+        kill -0 "$AMEDE_PID" 2>/dev/null || {
+            echo "AmeDE exited early; see $OUTPUT_DIR/amede-wayland.log" >&2
+            exit 1
+        }
 
         # Capture screenshot if available
         if command -v weston-screenshooter > /dev/null 2>&1; then
@@ -70,15 +85,13 @@ if command -v weston > /dev/null 2>&1; then
                 2>/dev/null && echo "Screenshot: $OUTPUT_DIR/amede-wayland.png" || true
         fi
 
-        kill "$AMEDE_PID" 2>/dev/null || true
-        wait "$AMEDE_PID" 2>/dev/null || true
-        kill "$WESTON_PID" 2>/dev/null || true
-        wait "$WESTON_PID" 2>/dev/null || true
         echo "Wayland test: OK (amede launched and ran for 5s)"
     else
-        echo "WARN: weston socket not found, skipping Wayland test"
-        kill "$WESTON_PID" 2>/dev/null || true
+        echo "Weston socket not found; see $OUTPUT_DIR/weston.log" >&2
+        exit 1
     fi
+    cleanup_wayland
+    trap - EXIT HUP INT TERM
 else
     echo "SKIP: weston not installed, skipping Wayland test"
     echo "  Install with: pkg install -y weston"

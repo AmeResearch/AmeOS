@@ -37,7 +37,8 @@ When building `--profile desktop-amd64`, `ameos/scripts/build-release.sh`:
 1. Stages `pkg`, every package in `desktop-amd64.pkglist`, and all transitive
    dependencies into an isolated offline `pkg` repository via
    `ameos/scripts/stage-desktop-packages.sh` (using `INSTALL_AS_USER=yes` and a
-   temporary `REPOS_DIR`/`PKG_DBDIR` so the host is never modified).
+    temporary `REPOS_DIR`/`PKG_DBDIR` so the host is never modified). It signs
+    the `pkg` catalog and the SHA-256 package inventory with a temporary key.
 2. Embeds the rendered desktop overlay (`overlay.tar`), the staged offline
    repository (`/usr/ameos/packages/`), the manifest/installer script, and the
    FreeBSD `bsdinstall` hook (`/usr/libexec/bsdinstall/local.post-configure`)
@@ -46,8 +47,15 @@ When building `--profile desktop-amd64`, `ameos/scripts/build-release.sh`:
 3. During installation with `bsdinstall`, `local.post-configure` automatically
    applies `overlay.tar` into the target root, bootstraps `pkg` offline inside
    the target chroot, installs all desktop packages from the on-disc offline
-   repository without needing network access, and enables `seatd` in
-   `/etc/rc.conf.d/seatd`.
+    repository without needing network access, and enables `seatd` in
+    `/etc/rc.conf.d/seatd`.
+
+`--verify` checks the inventory signature and recomputes all archive checksums.
+The installer verifies the bootstrap archive against the signed inventory and
+uses the repository public key for `pkg` catalog verification. The public key
+comes from the installation media or the trusted `--packages-dir` source;
+verify the release signature before booting its media. Re-stage older unsigned
+repositories before using them with the current build or installer.
 
 To build a desktop ISO completely offline using a pre-staged package directory
 or without bundling `.pkg` archives:
@@ -78,3 +86,5 @@ sh ameos/scripts/install-desktop-packages.sh --apply --repo-dir /usr/ameos/packa
 ```
 
 `--apply` is the only mode that mutates packages and requires native FreeBSD.
+For a mounted target, the installer runs `pkg` inside the target chroot and
+temporarily mounts the offline repository there read-only with `nullfs`.

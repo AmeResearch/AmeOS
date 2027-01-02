@@ -122,8 +122,19 @@ try {
     fs.writeFileSync(fakeLoader, 'BIN1');
     fs.writeFileSync(fakeAmede, 'BIN2');
     fs.writeFileSync(fakeKey, 'TESTKEY');
-    fs.writeFileSync(fakePkg, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${posix(pkgLog)}"\nexit 0\n`);
+    fs.writeFileSync(fakePkg, `#!/bin/sh
+[ "$1" != -N ] || exit 0
+printf '%s\\n' "$*" >> "${posix(pkgLog)}"
+if [ "$1" = create ]; then
+  name=$(basename "$(dirname "$3")")
+  version=$(sed -n 's/^version: "\\([^"]*\\)".*/\\1/p' "$3")
+  printf 'package\\n' > "\${9}/$name-$version.pkg"
+fi
+`);
     fs.chmodSync(fakePkg, 0o755);
+    fs.mkdirSync(path.join(out, 'packages'), { recursive: true });
+    fs.writeFileSync(path.join(out, 'packages/ameos-loader-0.0.pkg'), 'old archive');
+    fs.writeFileSync(path.join(out, 'packages/unrelated-0.0.pkg'), 'unrelated archive');
 
     const r = run([
       script, '--build', '--pkg-repo', '--sign-key', posix(fakeKey),
@@ -140,6 +151,8 @@ try {
     assert.match(lines[2], /^create -M .*ameos-loader\/\+MANIFEST -p .* -r .* -o .*\/packages$/);
     assert.match(lines[3], /^create -M .*ameos-desktop\/\+MANIFEST -p .* -r .* -o .*\/packages$/);
     assert.match(lines[4], /^repo .*\/packages .*repo\.key$/);
+    assert.equal(fs.existsSync(path.join(out, 'packages/ameos-loader-0.0.pkg')), false);
+    assert.equal(fs.existsSync(path.join(out, 'packages/unrelated-0.0.pkg')), true);
   });
 
   check('rejects invalid versions, unknown packages, missing --outdir, and missing binaries', () => {

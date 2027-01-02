@@ -31,6 +31,7 @@ usage() {
 
 scriptdir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(CDPATH= cd -- "$scriptdir/../.." && pwd -P)
+. "$scriptdir/desktop-packages-lib.sh"
 
 manifest=
 repo_dir=
@@ -104,27 +105,10 @@ if [ -n "$repo_dir" ]; then
 fi
 
 if [ -n "$abi" ]; then
-    case "$abi" in *[!A-Za-z0-9:._-]*) fail "invalid --abi value: $abi" ;; esac
+    case "$abi" in .|..|*[!A-Za-z0-9:._-]*) fail "invalid --abi value: $abi" ;; esac
 fi
 
-packages=
-count=0
-while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-    ''|[[:space:]]*|'#'*) continue ;;
-    esac
-    case "$line" in
-    -*|*[!A-Za-z0-9+_.-]*) fail "invalid package name in $manifest: $line" ;;
-    esac
-    if [ -n "$packages" ]; then
-        packages="${packages}
-${line}"
-    else
-        packages="$line"
-    fi
-    count=$((count + 1))
-done < "$manifest"
-[ "$count" -gt 0 ] || fail 'manifest has no packages'
+read_desktop_package_manifest "$manifest"
 
 printf 'Manifest: %s\n' "$manifest"
 if [ -n "$repo_dir" ]; then
@@ -154,22 +138,19 @@ set -f
 # shellcheck disable=SC2086
 set -- $packages
 set +f
+chroot_cmd="${AMEOS_CHROOT:-chroot}"
 
 if [ -z "$repo_dir" ]; then
-    command -v pkg >/dev/null 2>&1 || fail 'pkg is required'
     # pkg itself resolves dependencies and verifies repository signatures.
+    set -- install --yes -- "$@"
+    if [ -n "$abi" ]; then
+        set -- -o "ABI=$abi" "$@"
+    fi
     if [ "$rootdir" = / ]; then
-        if [ -n "$abi" ]; then
-            pkg -o "ABI=$abi" install --yes -- "$@"
-        else
-            pkg install --yes -- "$@"
-        fi
+        command -v pkg >/dev/null 2>&1 || fail 'pkg is required'
+        pkg "$@"
     else
-        if [ -n "$abi" ]; then
-            pkg --rootdir "$rootdir" -o "ABI=$abi" install --yes -- "$@"
-        else
-            pkg --rootdir "$rootdir" install --yes -- "$@"
-        fi
+        "$chroot_cmd" "$rootdir" env ASSUME_ALWAYS_YES=yes /usr/sbin/pkg "$@"
     fi
     printf '%s\n' 'Desktop packages installed.'
     exit 0
@@ -185,11 +166,11 @@ if [ -z "$abi" ] && [ -f "$repo_dir/../profile.env" ]; then
     abi=$(sed -n 's/^PKG_ABI=//p' "$repo_dir/../profile.env" | head -n 1)
 fi
 if [ -z "$abi" ]; then
-    profile_conf="$root/ameos/profiles/desktop-amd64.conf"
+    profile=desktop-amd64
+    profile_conf="$root/ameos/profiles/$profile.conf"
     if [ -f "$profile_conf" ]; then
-        # shellcheck source=/dev/null
-        . "$profile_conf"
-        abi="${PKG_ABI:-}"
+        load_desktop_package_profile "$profile_conf"
+        abi=$pkg_abi
     fi
 fi
 if [ -z "$abi" ]; then
@@ -210,30 +191,32 @@ if [ -z "$abi" ] && command -v pkg >/dev/null 2>&1 && pkg -N >/dev/null 2>&1; th
     abi=$(pkg config ABI 2>/dev/null || true)
 fi
 [ -n "$abi" ] || fail 'could not determine PKG_ABI for offline repo (pass --abi ABI)'
-case "$abi" in *[!A-Za-z0-9:._-]*) fail "invalid ABI: $abi" ;; esac
+case "$abi" in .|..|*[!A-Za-z0-9:._-]*) fail "invalid ABI: $abi" ;; esac
 
 abi_repo="$repo_dir/$abi"
 pkg_archive="$abi_repo/Latest/pkg.pkg"
 [ -d "$abi_repo" ]    || fail "offline repo ABI directory not found: $abi_repo"
 [ -f "$pkg_archive" ] || fail "offline pkg bootstrap archive not found: $pkg_archive"
+verify_offline_manifest "$repo_dir" "$abi"
 
-tmp_repos=$(mktemp -d "${TMPDIR:-/tmp}/ameos-offline-repo.XXXXXX")
-tmp_pkg_dir=
+if [ "$rootdir" = / ]; then
+    tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/ameos-offline-repo.XXXXXX")
+    visible_dir=$tmp_dir
+else
+    mkdir -p "$root_prefix/tmp"
+    tmp_dir=$(mktemp -d "$root_prefix/tmp/ameos-offline-repo.XXXXXX")
+    visible_dir="/tmp/$(basename "$tmp_dir")"
+fi
+mounted_repo=
 cleanup() {
-    rm -rf "$tmp_repos" ${tmp_pkg_dir:+"$tmp_pkg_dir"}
+    if [ -n "$mounted_repo" ]; then
+        umount "$mounted_repo" || fail "cannot unmount temporary offline repo at $mounted_repo"
+    fi
+    rm -rf "$tmp_dir"
 }
-trap cleanup EXIT INT TERM
-
-cat > "$tmp_repos/AmeOS-offline.conf" <<EOF
-AmeOS_offline: {
-  url: "file://${abi_repo}",
-  mirror_type: "none",
-  signature_type: "none",
-  enabled: yes
-}
-EOF
-
-chroot_cmd="${AMEOS_CHROOT:-chroot}"
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$tmp_dir/repos"
 
 if [ "$rootdir" = / ]; then
     pkg_bin="${AMEOS_PKG_STATIC:-}"
@@ -246,7 +229,9 @@ if [ "$rootdir" = / ]; then
                 base_pkg=$(command -v pkg 2>/dev/null || true)
             fi
             [ -n "$base_pkg" ] || fail 'pkg is required to bootstrap offline repository'
-            env ASSUME_ALWAYS_YES=yes SIGNATURE_TYPE=none "$base_pkg" add "$pkg_archive"
+            cp "$pkg_archive" "$tmp_dir/pkg.pkg"
+            verify_offline_bootstrap "$tmp_dir/pkg.pkg"
+            env ASSUME_ALWAYS_YES=yes SIGNATURE_TYPE=none "$base_pkg" add "$tmp_dir/pkg.pkg"
             if [ -x /usr/local/sbin/pkg-static ]; then
                 pkg_bin=/usr/local/sbin/pkg-static
             else
@@ -255,31 +240,34 @@ if [ "$rootdir" = / ]; then
         fi
     fi
     [ -n "$pkg_bin" ] && [ -x "$pkg_bin" ] || fail 'pkg-static not available after offline bootstrap'
-    env ASSUME_ALWAYS_YES=yes REPO_AUTOUPDATE=no \
-        "$pkg_bin" -o "ABI=$abi" -o "REPOS_DIR=$tmp_repos" update -f
-    env ASSUME_ALWAYS_YES=yes REPO_AUTOUPDATE=no \
-        "$pkg_bin" -o "ABI=$abi" -o "REPOS_DIR=$tmp_repos" install --yes --no-repo-update -- "$@"
+    write_offline_repo_config "$abi_repo" "$offline_pubkey" > "$tmp_dir/repos/AmeOS-offline.conf"
 else
-    # Installing into a mounted target root (e.g. /mnt from a read-only Live ISO):
-    # bootstrap pkg INSIDE the target chroot using a file literally named pkg.pkg
-    # (required by FreeBSD /usr/sbin/pkg's pkg_is_pkg_pkg() check), then run the
-    # statically linked target pkg-static with --rootdir so it reads the offline
-    # repo from the host/media namespace while installing into the target root.
-    target_pkg_static="$root_prefix/usr/local/sbin/pkg-static"
-    if [ ! -x "$target_pkg_static" ]; then
-        mkdir -p "$root_prefix/tmp"
-        tmp_pkg_dir=$(mktemp -d "$root_prefix/tmp/ameos-pkg-bootstrap.XXXXXX")
-        cp "$pkg_archive" "$tmp_pkg_dir/pkg.pkg"
-        rel_pkg="/tmp/$(basename "$tmp_pkg_dir")/pkg.pkg"
-        "$chroot_cmd" "$rootdir" env ASSUME_ALWAYS_YES=yes SIGNATURE_TYPE=none /usr/sbin/pkg add "$rel_pkg"
-        rm -rf "$tmp_pkg_dir"
-        tmp_pkg_dir=
+    # Map the read-only media into the same namespace as pkg and its settings.
+    mkdir "$tmp_dir/media"
+    mount -t nullfs -o ro "$abi_repo" "$tmp_dir/media"
+    mounted_repo="$tmp_dir/media"
+    cp "$offline_pubkey" "$tmp_dir/pkg-repo.pub"
+    write_offline_repo_config "$visible_dir/media" "$visible_dir/pkg-repo.pub" > "$tmp_dir/repos/AmeOS-offline.conf"
+
+    pkg_bin=/usr/local/sbin/pkg-static
+    if [ ! -x "$root_prefix$pkg_bin" ]; then
+        cp "$pkg_archive" "$tmp_dir/pkg.pkg"
+        verify_offline_bootstrap "$tmp_dir/pkg.pkg"
+        "$chroot_cmd" "$rootdir" env ASSUME_ALWAYS_YES=yes SIGNATURE_TYPE=none /usr/sbin/pkg add "$visible_dir/pkg.pkg"
     fi
-    [ -x "$target_pkg_static" ] || fail "target pkg-static not found after bootstrap: $target_pkg_static"
-    env ASSUME_ALWAYS_YES=yes REPO_AUTOUPDATE=no \
-        "$target_pkg_static" --rootdir "$rootdir" -o "ABI=$abi" -o "REPOS_DIR=$tmp_repos" update -f
-    env ASSUME_ALWAYS_YES=yes REPO_AUTOUPDATE=no \
-        "$target_pkg_static" --rootdir "$rootdir" -o "ABI=$abi" -o "REPOS_DIR=$tmp_repos" install --yes --no-repo-update -- "$@"
+    [ -x "$root_prefix$pkg_bin" ] || fail "target pkg-static not found after bootstrap: $root_prefix$pkg_bin"
 fi
 
+run_offline_pkg() {
+    set -- env ASSUME_ALWAYS_YES=yes REPO_AUTOUPDATE=no \
+        "$pkg_bin" -o "ABI=$abi" -o "REPOS_DIR=$visible_dir/repos" "$@"
+    if [ "$rootdir" != / ]; then
+        set -- "$chroot_cmd" "$rootdir" "$@"
+    fi
+    "$@"
+}
+run_offline_pkg update -f
+run_offline_pkg install --yes --no-repo-update -- "$@"
+cleanup
+trap - EXIT HUP INT TERM
 printf '%s\n' 'Desktop packages installed.'
