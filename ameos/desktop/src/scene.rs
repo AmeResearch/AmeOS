@@ -55,6 +55,8 @@ pub enum Action {
     ToggleMute,
     BrightnessDown,
     BrightnessUp,
+    Slider(Slider),
+    Search,
     LaunchApp(usize),
     PowerMenu,
     SessionLogout,
@@ -62,6 +64,12 @@ pub enum Action {
     PopupSurface,
     DismissNotification(u64),
     UnlockButton,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slider {
+    Volume,
+    Brightness,
 }
 
 #[derive(Clone, Copy)]
@@ -74,6 +82,22 @@ pub struct Layout {
 impl Layout {
     pub fn new(width: u32, height: u32) -> Self {
         let scale = (f64::from(width) / 1100.0).min(f64::from(height) / 700.0);
+        Self::scaled(width, height, scale)
+    }
+
+    pub fn for_design(width: u32, height: u32, design: Design) -> Self {
+        if design == Design::Floating {
+            return Self::new(width, height);
+        }
+        let scale = (f64::from(width) / 1100.0)
+            .min(f64::from(height) / 700.0)
+            .max(1.0)
+            .min(f64::from(width) / 672.0)
+            .min(f64::from(height) / 528.0);
+        Self::scaled(width, height, scale)
+    }
+
+    fn scaled(width: u32, height: u32, scale: f64) -> Self {
         Self {
             scale,
             width: (f64::from(width) / scale) as i32,
@@ -210,6 +234,95 @@ impl Layout {
         )
     }
 
+    // ── Capsule chrome geometry (shared by drawing and hit-testing) ─────
+
+    fn capsule_bar(self) -> Rect {
+        let bar_w = 640.min((self.width - 28).max(0));
+        Rect::new((self.width - bar_w) / 2, self.height - 76, bar_w as u32, 58)
+    }
+
+    fn capsule_button(self, kind: i32) -> Rect {
+        let bar = self.capsule_bar();
+        let x = bar.x + bar.width as i32 - 16 - 154 + kind * 40;
+        Rect::new(x, bar.y + 12, 34, 34)
+    }
+
+    fn capsule_status_rect(self) -> Rect {
+        let bar = self.capsule_bar();
+        Rect::new(bar.x + 154, bar.y + 12, 188, 34)
+    }
+
+    fn capsule_bell_rect(self) -> Rect {
+        let bar = self.capsule_bar();
+        Rect::new(bar.x + 354, bar.y + 12, 104, 34)
+    }
+
+    fn capsule_max_rows(self) -> usize {
+        let bar = self.capsule_bar();
+        // Keep room for the first notification even on the smallest desktop.
+        ((bar.y - 56 - 92) / 52).clamp(4, 10) as usize
+    }
+
+    /// Returns (surface, first row y, divider y) in logical coordinates.
+    fn capsule_panel(self, rows: usize) -> (Rect, i32, i32) {
+        let bar = self.capsule_bar();
+        let rows_area = (rows.max(1) as i32) * 52 - 8;
+        let divider_y = bar.y - 2;
+        let first_row_y = divider_y - 16 - rows_area;
+        let panel_y = first_row_y - 46;
+        (
+            Rect::new(bar.x, panel_y, bar.width, (bar.y + 58 - panel_y) as u32),
+            first_row_y,
+            divider_y,
+        )
+    }
+
+    fn capsule_row(self, rows: usize, index: i32) -> Rect {
+        let bar = self.capsule_bar();
+        let (_, first_row_y, _) = self.capsule_panel(rows);
+        Rect::new(bar.x + 12, first_row_y + index * 52, bar.width - 24, 44)
+    }
+
+    fn search_field(self, rows: usize) -> Rect {
+        let (panel, _, _) = self.capsule_panel(rows);
+        Rect::new(panel.x + 290, panel.y + 9, panel.width - 306, 30)
+    }
+
+    fn slider_track(self, slider: Slider) -> Rect {
+        let row = self.capsule_row(5, if slider == Slider::Volume { 0 } else { 1 });
+        Rect::new(row.x + 158, row.y + 7, row.width - 270, 30)
+    }
+
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn slider_value(self, slider: Slider, x: f64) -> u8 {
+        let r = self.rect(self.slider_track(slider));
+        let value = (100.0 * (x - f64::from(r.x)) / f64::from(r.width.max(1))).round() as u8;
+        value.clamp(if slider == Slider::Brightness { 5 } else { 0 }, 100)
+    }
+
+    fn mute_button(self) -> Rect {
+        let row = self.capsule_row(5, 0);
+        Rect::new(row.x + 6, row.y + 6, 84, 32)
+    }
+
+    fn capsule_row_minus(self, row: Rect) -> Rect {
+        Rect::new(row.x + row.width as i32 - 96, row.y + 8, 40, 28)
+    }
+
+    fn capsule_row_plus(self, row: Rect) -> Rect {
+        Rect::new(row.x + row.width as i32 - 48, row.y + 8, 40, 28)
+    }
+
+    fn capsule_theme_chip(self, row: Rect, index: i32) -> Rect {
+        let chip_w = (row.width as i32 - 16) / 3;
+        Rect::new(
+            row.x + 8 + index * (chip_w + 8),
+            row.y + 5,
+            (chip_w - 8).max(0) as u32,
+            34,
+        )
+    }
+
     fn launcher(self, app_count: usize) -> Rect {
         let extra = if app_count > 0 {
             28 + app_count as i32 * 40
@@ -261,6 +374,10 @@ impl Layout {
                 .rect(self.unlock_button(shift))
                 .contains(px, py)
                 .then_some(Action::UnlockButton);
+        }
+
+        if scene.design == Design::Capsule {
+            return self.hit_capsule(px, py, scene, now);
         }
 
         // Control Center dropdown is painted above the power menu, notifications,
@@ -325,7 +442,7 @@ impl Layout {
                 return Some(Action::Theme(theme));
             }
         }
-        let app_count = scene.apps.len();
+        let app_count = scene.apps.len().min(4);
         if scene.launcher && self.rect(self.launcher(app_count)).contains(px, py) {
             if self.rect(self.launcher_item(app_count, 0)).contains(px, py) {
                 return Some(Action::Terminal);
@@ -354,10 +471,123 @@ impl Layout {
             None
         }
     }
+
+    fn hit_capsule(self, px: i32, py: i32, scene: &Scene, now: Instant) -> Option<Action> {
+        for (index, notif) in scene.notifications.visible().into_iter().enumerate() {
+            if self.rect(scene.toast(self, index)).contains(px, py) {
+                return Some(Action::DismissNotification(notif.id));
+            }
+        }
+        if let Some((kind, rows)) = scene.capsule_panel_state(self) {
+            let (panel, _, _) = self.capsule_panel(rows);
+            if self.rect(panel).contains(px, py) && !self.rect(self.capsule_bar()).contains(px, py)
+            {
+                if scene.open_progress(now) < 1.0 {
+                    return Some(Action::PopupSurface);
+                }
+                if kind == CapsuleKind::Launcher
+                    && self.rect(self.search_field(rows)).contains(px, py)
+                {
+                    return Some(Action::Search);
+                }
+                for idx in 0..rows {
+                    let row = self.capsule_row(rows, idx as i32);
+                    if !self.rect(row).contains(px, py) {
+                        continue;
+                    }
+                    return Some(match kind {
+                        CapsuleKind::Control => match idx {
+                            0 => {
+                                if self.rect(self.capsule_row_plus(row)).contains(px, py) {
+                                    Action::VolumeUp
+                                } else if self.rect(self.capsule_row_minus(row)).contains(px, py) {
+                                    Action::VolumeDown
+                                } else if self.rect(self.mute_button()).contains(px, py) {
+                                    Action::ToggleMute
+                                } else if self
+                                    .rect(self.slider_track(Slider::Volume))
+                                    .contains(px, py)
+                                {
+                                    Action::Slider(Slider::Volume)
+                                } else {
+                                    Action::PopupSurface
+                                }
+                            }
+                            1 => {
+                                if self.rect(self.capsule_row_plus(row)).contains(px, py) {
+                                    Action::BrightnessUp
+                                } else if self.rect(self.capsule_row_minus(row)).contains(px, py) {
+                                    Action::BrightnessDown
+                                } else if self
+                                    .rect(self.slider_track(Slider::Brightness))
+                                    .contains(px, py)
+                                {
+                                    Action::Slider(Slider::Brightness)
+                                } else {
+                                    Action::PopupSurface
+                                }
+                            }
+                            3 => Action::ToggleDnd,
+                            4 => Theme::ALL
+                                .into_iter()
+                                .enumerate()
+                                .find_map(|(i, theme)| {
+                                    self.rect(self.capsule_theme_chip(row, i as i32))
+                                        .contains(px, py)
+                                        .then_some(Action::Theme(theme))
+                                })
+                                .unwrap_or(Action::PopupSurface),
+                            _ => Action::PopupSurface,
+                        },
+                        CapsuleKind::Launcher | CapsuleKind::Power => scene
+                            .capsule_row_action(self, kind, idx)
+                            .unwrap_or(Action::PopupSurface),
+                    });
+                }
+                return Some(Action::PopupSurface);
+            }
+        }
+
+        for (kind, action) in [
+            (0, Action::Launcher),
+            (1, Action::Terminal),
+            (2, Action::Lock),
+            (3, Action::PowerMenu),
+        ] {
+            if self.rect(self.capsule_button(kind)).contains(px, py) {
+                return Some(action);
+            }
+        }
+        if self.rect(self.capsule_status_rect()).contains(px, py) {
+            return Some(Action::ControlCenter);
+        }
+        if self.rect(self.capsule_bell_rect()).contains(px, py) {
+            return Some(Action::ToggleDnd);
+        }
+        if self.rect(self.capsule_bar()).contains(px, py) {
+            return Some(Action::PopupSurface);
+        }
+        None
+    }
+}
+
+/// `Floating` retains the original three-island layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Design {
+    Floating,
+    Capsule,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CapsuleKind {
+    Launcher,
+    Control,
+    Power,
 }
 
 pub struct Scene {
     pub theme: Theme,
+    pub design: Design,
     pub launcher: bool,
     pub power_menu: bool,
     pub control_center: bool,
@@ -366,6 +596,12 @@ pub struct Scene {
     pub lock: LockScreen,
     pub status: StatusPoller,
     pub apps: Vec<DesktopApp>,
+    pub search: Option<String>,
+    pub app_offset: usize,
+    pub app_selection: Option<usize>,
+    pub drag: Option<(Slider, u8)>,
+    pub opened_at: Option<Instant>,
+    hover_state: (Option<Action>, Instant),
     pub open_terminals: Arc<AtomicUsize>,
     idle_term_notified: bool,
     spool_path: Option<PathBuf>,
@@ -385,8 +621,15 @@ impl Scene {
         let now = Instant::now();
         let lock = LockScreen::new(now)?;
         let font = Font::from_bytes(load_font()?, FontSettings::default())?;
+        // Capsule is the default chrome; floating islands remain available
+        // for comparison/rollback via AMEDE_DESIGN=floating.
+        let design = match std::env::var("AMEDE_DESIGN") {
+            Ok(v) if v.eq_ignore_ascii_case("floating") => Design::Floating,
+            _ => Design::Capsule,
+        };
         Ok(Self {
             theme,
+            design,
             launcher: false,
             power_menu: false,
             control_center: false,
@@ -397,6 +640,12 @@ impl Scene {
             // blocking startup or the window event loop.
             status: StatusPoller::new(SystemStatus::empty()),
             apps: apps::discover_apps(),
+            search: None,
+            app_offset: 0,
+            app_selection: None,
+            drag: None,
+            opened_at: None,
+            hover_state: (None, now),
             open_terminals: Arc::new(AtomicUsize::new(0)),
             idle_term_notified: false,
             spool_path: NotificationCenter::default_spool_path(),
@@ -419,6 +668,7 @@ impl Scene {
         let font = Font::from_bytes(load_font()?, FontSettings::default())?;
         Ok(Self {
             theme,
+            design: Design::Floating,
             launcher: false,
             power_menu: false,
             control_center: false,
@@ -427,6 +677,12 @@ impl Scene {
             lock,
             status: StatusPoller::new(SystemStatus::empty()),
             apps: Vec::new(),
+            search: None,
+            app_offset: 0,
+            app_selection: None,
+            drag: None,
+            opened_at: None,
+            hover_state: (None, now),
             open_terminals: Arc::new(AtomicUsize::new(0)),
             idle_term_notified: false,
             spool_path: None,
@@ -443,6 +699,11 @@ impl Scene {
     }
 
     pub fn close_popups(&mut self) {
+        self.search = None;
+        self.app_offset = 0;
+        self.app_selection = None;
+        self.drag = None;
+        self.opened_at = None;
         self.launcher = false;
         self.power_menu = false;
         self.control_center = false;
@@ -620,7 +881,7 @@ impl Scene {
         let idle_state = self.lock.idle_state(self.theme, now);
         if idle_state == IdleState::OledBlanked {
             pixels.fill(0x0000_0000);
-            let layout = Layout::new(width, height);
+            let layout = Layout::for_design(width, height, self.design);
             let mut frame = Frame {
                 canvas: Canvas::new(pixels, width, height, width as usize)?,
                 width,
@@ -639,7 +900,7 @@ impl Scene {
             self.background_key = Some(key);
         }
         pixels.copy_from_slice(&self.background);
-        let layout = Layout::new(width, height);
+        let layout = Layout::for_design(width, height, self.design);
         let mut frame = Frame {
             canvas: Canvas::new(pixels, width, height, width as usize)?,
             width,
@@ -657,6 +918,25 @@ impl Scene {
             ..panel
         };
         let island_border = Color { a: 110, ..p.border };
+
+        // Morphing capsule (default): a single bottom bar that expands
+        // into the launcher/control/power panels. AMEDE_DESIGN=floating
+        // selects the glass island chrome instead.
+        if self.design == Design::Capsule {
+            if self.lock.is_locked() {
+                self.draw_lock_screen(&mut frame, layout, hover, now, p);
+                return Ok(());
+            }
+            if self.hover_state.0 != hover {
+                self.hover_state = (hover, now);
+            }
+            self.draw_capsule_chrome(&mut frame, layout, hover, now);
+            self.draw_notifications(&mut frame, layout, hover, p);
+            if let IdleState::Dimmed { opacity } = idle_state {
+                frame.fill_screen(Color::rgba(0, 0, 0, opacity));
+            }
+            return Ok(());
+        }
 
         // Top bar — 3 floating Material-You / illogical-impulse pill islands
         // 1) Left island: AmeOS emblem + theme selector chips
@@ -969,7 +1249,7 @@ impl Scene {
 
         // Application launcher menu (Overview card)
         if self.launcher && !self.lock.is_locked() {
-            let app_count = self.apps.len();
+            let app_count = self.apps.len().min(4);
             let r = layout.launcher(app_count);
             frame.glass_card(r, 20, Color { a: 242, ..panel }, island_border);
             frame.text(r.x + 18, r.y + 28, 15.0, fg, "Приложения");
@@ -1017,7 +1297,7 @@ impl Scene {
                     island_border,
                 );
                 frame.text(r.x + 18, r.y + 213, 11.5, muted, "Установленные приложения");
-                for (idx, app) in self.apps.iter().enumerate() {
+                for (idx, app) in self.apps.iter().take(app_count).enumerate() {
                     let item = layout.launcher_app_item(app_count, idx);
                     let action = Action::LaunchApp(idx);
                     if hover == Some(action) {
@@ -1455,7 +1735,10 @@ impl Scene {
         p: &ThemePalette,
     ) {
         for (index, notif) in self.notifications.visible().into_iter().enumerate() {
-            let r = toast_rect(layout.width, index);
+            let r = self.toast(layout, index);
+            if r.height == 0 {
+                break;
+            }
             let strip_color = match notif.urgency {
                 Urgency::Critical => p.danger,
                 Urgency::Normal => p.accent,
@@ -1464,7 +1747,7 @@ impl Scene {
             let is_hovered = hover == Some(Action::DismissNotification(notif.id));
             frame.rounded(
                 r,
-                12,
+                p.radius_card,
                 if is_hovered {
                     p.surface_hover
                 } else {
@@ -1510,7 +1793,12 @@ impl Scene {
 
         let shift = self.lock.oled_shift(self.theme, now);
         let card = layout.lock_card(shift);
-        frame.glass_card(card, 22, p.lock_card, Color { a: 120, ..p.border });
+        frame.glass_card(
+            card,
+            p.radius_panel,
+            p.lock_card,
+            Color { a: 120, ..p.border },
+        );
 
         let (time_str, date_str) = self.lock.format_now();
         let card_cx = card.x + card.width as i32 / 2;
@@ -1529,7 +1817,7 @@ impl Scene {
 
         // Passcode input field or quick-unlock hint
         let input_box = Rect::new(card.x + 28, card.y + 138, card.width - 56, 36);
-        frame.rounded(input_box, 9, p.surface_elevated);
+        frame.rounded(input_box, p.radius_control, p.surface_elevated);
         if self.lock.requires_passcode() {
             let dots = if self.lock.input_len() == 0 {
                 "Введите код доступа...".to_owned()
@@ -1590,7 +1878,7 @@ impl Scene {
             },
             ..p.accent
         };
-        frame.rounded(btn, 10, btn_color);
+        frame.rounded(btn, p.radius_control, btn_color);
         frame.text_centered(
             btn.x + btn.width as i32 / 2,
             btn.y + 27,
@@ -1598,6 +1886,792 @@ impl Scene {
             p.fg,
             "Разблокировать",
         );
+    }
+
+    fn capsule_kind(&self) -> Option<CapsuleKind> {
+        if self.power_menu {
+            Some(CapsuleKind::Power)
+        } else if self.control_center {
+            Some(CapsuleKind::Control)
+        } else if self.launcher {
+            Some(CapsuleKind::Launcher)
+        } else {
+            None
+        }
+    }
+
+    fn toast(&self, layout: Layout, index: usize) -> Rect {
+        let mut r = toast_rect(layout.width, index);
+        if self.design == Design::Capsule {
+            r.y -= 66;
+            if let Some((_, rows)) = self.capsule_panel_state(layout) {
+                let panel = layout.capsule_panel(rows).0;
+                if r.x < panel.x + panel.width as i32 + 8 && r.y + r.height as i32 + 8 > panel.y {
+                    r.height = 0;
+                }
+            }
+        }
+        r
+    }
+
+    fn open_progress(&self, now: Instant) -> f32 {
+        self.opened_at.map_or(1.0, |start| {
+            let t = (now.saturating_duration_since(start).as_secs_f32() / 0.2).min(1.0);
+            1.0 - (1.0 - t).powi(3)
+        })
+    }
+
+    #[cfg(feature = "window")]
+    pub fn animating(&self, now: Instant) -> bool {
+        self.design == Design::Capsule
+            && !self.lock.is_locked()
+            && (self.open_progress(now) < 1.0
+                || (self.hover_state.0.is_some()
+                    && now.saturating_duration_since(self.hover_state.1)
+                        < Duration::from_millis(120)))
+    }
+
+    fn matching_apps(&self) -> impl Iterator<Item = usize> + '_ {
+        let q = self
+            .search
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
+        self.apps.iter().enumerate().filter_map(move |(idx, app)| {
+            (q.is_empty()
+                || app.name.to_lowercase().contains(&q)
+                || app.id.to_lowercase().contains(&q))
+            .then_some(idx)
+        })
+    }
+
+    fn app_page(&self, layout: Layout) -> (usize, usize, usize) {
+        let total = if self.search.as_deref().unwrap_or_default().trim().is_empty() {
+            self.apps.len()
+        } else {
+            self.matching_apps().count()
+        };
+        let visible = total.min(layout.capsule_max_rows() - 3);
+        (self.app_offset.min(total - visible), visible, total)
+    }
+
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn scroll_apps(&mut self, layout: Layout, delta: isize) {
+        let (start, visible, total) = self.app_page(layout);
+        self.app_offset = start.saturating_add_signed(delta).min(total - visible);
+        self.app_selection = None;
+    }
+
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn navigate_apps(&mut self, layout: Layout, delta: isize) {
+        let (start, visible, total) = self.app_page(layout);
+        if total == 0 {
+            return;
+        }
+        let current = self.app_selection.unwrap_or(start);
+        let target = current.saturating_add_signed(delta).min(total - 1);
+        self.app_selection = Some(target);
+        self.app_offset = start.clamp((target + 1).saturating_sub(visible), target);
+    }
+
+    fn selected_row(&self, layout: Layout) -> Option<usize> {
+        if self.search.is_none() && self.app_selection.is_none() {
+            return None;
+        }
+        let (start, visible, _) = self.app_page(layout);
+        let index = self.app_selection.unwrap_or(start);
+        (visible > 0).then(|| 3 + index.saturating_sub(start).min(visible - 1))
+    }
+
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn selected_app(&self, layout: Layout) -> Option<Action> {
+        self.capsule_row_action(layout, CapsuleKind::Launcher, self.selected_row(layout)?)
+    }
+
+    fn capsule_panel_state(&self, layout: Layout) -> Option<(CapsuleKind, usize)> {
+        let kind = self.capsule_kind()?;
+        let rows = match kind {
+            CapsuleKind::Launcher => {
+                3 + self
+                    .app_page(layout)
+                    .1
+                    .max(usize::from(self.search.is_some()))
+            }
+            CapsuleKind::Control | CapsuleKind::Power => 5,
+        };
+        Some((kind, rows))
+    }
+
+    fn capsule_row_action(
+        &self,
+        layout: Layout,
+        kind: CapsuleKind,
+        index: usize,
+    ) -> Option<Action> {
+        match kind {
+            CapsuleKind::Launcher => match index {
+                0 => Some(Action::Terminal),
+                1 => Some(Action::ControlCenter),
+                2 => Some(Action::Lock),
+                n => self
+                    .matching_apps()
+                    .nth(self.app_page(layout).0 + n - 3)
+                    .map(Action::LaunchApp),
+            },
+            CapsuleKind::Power => match index {
+                0 => Some(Action::Lock),
+                1 => Some(Action::SessionLogout),
+                2 => Some(Action::SystemPower(PowerAction::Suspend)),
+                3 => Some(Action::SystemPower(PowerAction::Reboot)),
+                4 => Some(Action::SystemPower(PowerAction::Shutdown)),
+                _ => None,
+            },
+            CapsuleKind::Control => match index {
+                0 => Some(Action::ToggleMute),
+                3 => Some(Action::ToggleDnd),
+                _ => None,
+            },
+        }
+    }
+
+    /// Morphing capsule: one bottom bar that grows upward into a single
+    /// continuous surface holding the launcher, control center or power
+    /// actions. The bar remains the surface's footer zone.
+    fn draw_capsule_chrome(
+        &self,
+        frame: &mut Frame<'_>,
+        layout: Layout,
+        hover: Option<Action>,
+        now: Instant,
+    ) {
+        let p = self.theme.palette();
+        let fg = p.fg;
+        let muted = p.muted;
+        let accent = p.accent;
+        let panel = p.surface;
+        let island_fill = Color {
+            a: panel.a.min(224),
+            ..panel
+        };
+        let island_border = Color { a: 110, ..p.border };
+        let bar = layout.capsule_bar();
+        let st = &self.status.current;
+        let ui = f32::from(p.font_size_ui);
+        let hover_alpha = (60.0
+            * (now
+                .saturating_duration_since(self.hover_state.1)
+                .as_secs_f32()
+                / 0.12)
+                .min(1.0)) as u8;
+
+        if let Some((kind, rows)) = self.capsule_panel_state(layout) {
+            let (panel_rect, _, divider_y) = layout.capsule_panel(rows);
+            let progress = self.open_progress(now);
+            let rise = ((bar.y - panel_rect.y) as f32 * progress).round() as i32;
+            let surface = Rect::new(bar.x, bar.y - rise, bar.width, bar.height + rise as u32);
+            frame.glass_card(surface, p.radius_panel, island_fill, island_border);
+            let (title, hint): (&str, &str) = match kind {
+                CapsuleKind::Launcher => ("Приложения", ""),
+                CapsuleKind::Control => {
+                    ("Центр управления", st.os_name.as_deref().unwrap_or("AmeOS"))
+                }
+                CapsuleKind::Power => ("Сеанс и питание", "Esc · Закрыть"),
+            };
+            if rise >= 46 {
+                frame.text(surface.x + 20, surface.y + 30, ui + 2.0, fg, title);
+                if kind == CapsuleKind::Launcher {
+                    let (start, shown, total) = self.app_page(layout);
+                    if total > shown {
+                        frame.text(
+                            surface.x + 152,
+                            surface.y + 29,
+                            12.0,
+                            muted,
+                            &format!("{}–{} / {}", start + 1, start + shown, total),
+                        );
+                    }
+                    let mut field = layout.search_field(rows);
+                    field.y = surface.y + 9;
+                    let focused = self.search.is_some();
+                    frame.control(
+                        field,
+                        p,
+                        focused,
+                        hover == Some(Action::Search),
+                        hover_alpha,
+                    );
+                    let query = self.search.as_deref().unwrap_or_default();
+                    let label = if !focused {
+                        "/   Поиск приложений".to_owned()
+                    } else {
+                        format!("Поиск: {query}│")
+                    };
+                    frame.text_clipped(
+                        field.x + 14,
+                        field.y + 20,
+                        field.width as i32 - 28,
+                        13.0,
+                        if focused { fg } else { muted },
+                        &label,
+                    );
+                } else {
+                    frame.text_clipped(
+                        surface.x + surface.width as i32 - 160,
+                        surface.y + 29,
+                        140,
+                        12.0,
+                        muted,
+                        hint,
+                    );
+                }
+            }
+
+            match kind {
+                CapsuleKind::Launcher => {
+                    let quick = [
+                        ("Открыть терминал", "T"),
+                        ("Центр управления", "C"),
+                        ("Заблокировать экран", "L"),
+                    ];
+                    let selected = self.selected_row(layout);
+                    let mut visible_apps = self.matching_apps().skip(self.app_page(layout).0);
+                    for idx in 0..rows {
+                        let row = layout.capsule_row(rows, idx as i32);
+                        let action = if idx < 3 {
+                            self.capsule_row_action(layout, kind, idx)
+                        } else {
+                            visible_apps.next().map(Action::LaunchApp)
+                        };
+                        if row.y < surface.y + 46 {
+                            continue;
+                        }
+                        let hovered = action.is_some() && hover == action;
+                        let highlighted = hovered || selected == Some(idx);
+                        frame.rounded(
+                            row,
+                            p.radius_card,
+                            if highlighted {
+                                Color {
+                                    a: if hovered { hover_alpha } else { 34 },
+                                    ..accent
+                                }
+                            } else {
+                                Color {
+                                    a: 110,
+                                    ..p.surface_alt
+                                }
+                            },
+                        );
+                        if highlighted {
+                            frame.rounded(Rect::new(row.x + 6, row.y + 9, 4, 26), 2, accent);
+                        }
+                        if let Some(&(label, keyhint)) = quick.get(idx) {
+                            frame.text_clipped(
+                                row.x + 16,
+                                row.y + 27,
+                                row.width as i32 - 70,
+                                ui,
+                                fg,
+                                label,
+                            );
+                            let badge =
+                                Rect::new(row.x + row.width as i32 - 52, row.y + 10, 40, 24);
+                            frame.rounded(badge, p.radius_control, Color { a: 36, ..accent });
+                            frame.text_centered(badge.x + 20, badge.y + 16, 12.0, accent, keyhint);
+                        } else {
+                            let Some(Action::LaunchApp(index)) = action else {
+                                frame.text(row.x + 16, row.y + 27, ui, muted, "Ничего не найдено");
+                                continue;
+                            };
+                            let app = &self.apps[index];
+                            frame.app_icon(row, app, p);
+                            frame.text_clipped(
+                                row.x + 50,
+                                row.y + 27,
+                                row.width as i32 - 100,
+                                ui,
+                                fg,
+                                &app.name,
+                            );
+                            if app.terminal {
+                                frame.text(
+                                    row.x + row.width as i32 - 40,
+                                    row.y + 27,
+                                    12.0,
+                                    accent,
+                                    ">_",
+                                );
+                            }
+                        }
+                    }
+                }
+                CapsuleKind::Control => {
+                    for idx in 0..rows {
+                        let row = layout.capsule_row(rows, idx as i32);
+                        if row.y < surface.y + 46 {
+                            continue;
+                        }
+                        match idx {
+                            0 | 1 => {
+                                frame.rounded(
+                                    row,
+                                    p.radius_card,
+                                    Color {
+                                        a: 110,
+                                        ..p.surface_alt
+                                    },
+                                );
+                                let (
+                                    label,
+                                    value,
+                                    pct,
+                                    fill_color,
+                                    value_color,
+                                    down,
+                                    up,
+                                    dn_lbl,
+                                    up_lbl,
+                                ) = if idx == 0 {
+                                    let (pct, value, color) = match &st.audio {
+                                        Some(a) if a.muted => {
+                                            (a.percent, format!("{}%", a.percent), p.danger_text)
+                                        }
+                                        Some(a) => (a.percent, format!("{}%", a.percent), accent),
+                                        None => (0, "—".to_owned(), muted),
+                                    };
+                                    let fill = if st.audio.as_ref().is_some_and(|a| a.muted) {
+                                        muted
+                                    } else {
+                                        accent
+                                    };
+                                    (
+                                        if st.audio.as_ref().is_some_and(|a| a.muted) {
+                                            "Включить"
+                                        } else {
+                                            "Звук"
+                                        },
+                                        value,
+                                        pct,
+                                        fill,
+                                        color,
+                                        Action::VolumeDown,
+                                        Action::VolumeUp,
+                                        "−5%",
+                                        "+5%",
+                                    )
+                                } else {
+                                    let (pct, value, color) = match st.brightness {
+                                        Some(v) => (v, format!("{v}%"), accent),
+                                        None => (0, "—".to_owned(), muted),
+                                    };
+                                    (
+                                        "Яркость",
+                                        value,
+                                        pct,
+                                        p.warn,
+                                        color,
+                                        Action::BrightnessDown,
+                                        Action::BrightnessUp,
+                                        "−10%",
+                                        "+10%",
+                                    )
+                                };
+                                let slider = if idx == 0 {
+                                    Slider::Volume
+                                } else {
+                                    Slider::Brightness
+                                };
+                                if idx == 0 {
+                                    frame.control(
+                                        layout.mute_button(),
+                                        p,
+                                        st.audio.as_ref().is_some_and(|a| a.muted),
+                                        hover == Some(Action::ToggleMute),
+                                        hover_alpha,
+                                    );
+                                }
+                                frame.text_centered(row.x + 48, row.y + 27, 13.0, fg, label);
+                                let drag = self.drag.filter(|(s, _)| *s == slider);
+                                let (pct, value) =
+                                    drag.map_or((pct, value), |(_, v)| (v, format!("{v}%")));
+                                frame.text_centered(
+                                    row.x + 120,
+                                    row.y + 27,
+                                    13.0,
+                                    value_color,
+                                    &value,
+                                );
+                                let area = layout.slider_track(slider);
+                                let track = Rect::new(area.x, row.y + 19, area.width, 6);
+                                frame.rounded(track, 3, p.surface_elevated);
+                                let fill = u32::from(pct.min(100)) * track.width / 100;
+                                frame.rounded(Rect::new(track.x, track.y, fill, 6), 3, fill_color);
+                                let radius =
+                                    if drag.is_some() || hover == Some(Action::Slider(slider)) {
+                                        8
+                                    } else {
+                                        6
+                                    };
+                                frame.rounded(
+                                    Rect::new(
+                                        track.x + fill as i32 - radius,
+                                        row.y + 22 - radius,
+                                        (2 * radius) as u32,
+                                        (2 * radius) as u32,
+                                    ),
+                                    radius,
+                                    fg,
+                                );
+                                for (btn, action, lbl) in [
+                                    (layout.capsule_row_minus(row), down, dn_lbl),
+                                    (layout.capsule_row_plus(row), up, up_lbl),
+                                ] {
+                                    let bg = if hover == Some(action) {
+                                        Color { a: 72, ..accent }
+                                    } else {
+                                        p.surface_elevated
+                                    };
+                                    frame.rounded(btn, p.radius_control, bg);
+                                    frame.text_centered(
+                                        btn.x + btn.width as i32 / 2,
+                                        btn.y + 19,
+                                        12.0,
+                                        fg,
+                                        lbl,
+                                    );
+                                }
+                            }
+                            2 => {
+                                frame.rounded(
+                                    row,
+                                    p.radius_card,
+                                    Color {
+                                        a: 110,
+                                        ..p.surface_alt
+                                    },
+                                );
+                                let net_connected =
+                                    st.network.as_ref().is_some_and(|n| n.connected);
+                                frame.rounded(
+                                    Rect::new(row.x + 14, row.y + 18, 8, 8),
+                                    4,
+                                    if net_connected { p.ok } else { p.danger_soft },
+                                );
+                                let net = st.network.as_ref().map_or("Сеть: —", |n| &n.iface);
+                                let ram = st.memory.map_or_else(
+                                    || "ОЗУ: —".to_owned(),
+                                    |m| {
+                                        format!(
+                                            "ОЗУ: {:.1} / {:.1} ГБ",
+                                            m.used_mib as f64 / 1024.0,
+                                            m.total_mib as f64 / 1024.0
+                                        )
+                                    },
+                                );
+                                let uptime = st
+                                    .uptime_secs
+                                    .map(format_uptime)
+                                    .unwrap_or_else(|| "—".into());
+                                let info = format!(
+                                    "{net}     ·     {ram}     ·     Время работы: {uptime}"
+                                );
+                                frame.text_clipped(
+                                    row.x + 30,
+                                    row.y + 27,
+                                    row.width as i32 - 44,
+                                    12.5,
+                                    fg,
+                                    &info,
+                                );
+                            }
+                            3 => {
+                                let dnd_active = self.notifications.do_not_disturb();
+                                let bg = if dnd_active {
+                                    Color {
+                                        a: 72,
+                                        ..p.danger_soft
+                                    }
+                                } else if hover == Some(Action::ToggleDnd) {
+                                    Color { a: 52, ..accent }
+                                } else {
+                                    Color {
+                                        a: 110,
+                                        ..p.surface_alt
+                                    }
+                                };
+                                frame.rounded(row, p.radius_card, bg);
+                                frame.text(
+                                    row.x + 14,
+                                    row.y + 27,
+                                    13.0,
+                                    if dnd_active { p.danger_text } else { fg },
+                                    if dnd_active {
+                                        "Не беспокоить: вкл."
+                                    } else {
+                                        "Не беспокоить"
+                                    },
+                                );
+                                let x = row.x + row.width as i32 - 54;
+                                frame.rounded(
+                                    Rect::new(x, row.y + 11, 40, 22),
+                                    11,
+                                    if dnd_active {
+                                        accent
+                                    } else {
+                                        p.surface_elevated
+                                    },
+                                );
+                                frame.rounded(
+                                    Rect::new(
+                                        x + if dnd_active { 21 } else { 3 },
+                                        row.y + 14,
+                                        16,
+                                        16,
+                                    ),
+                                    8,
+                                    if dnd_active { p.logo_inner } else { muted },
+                                );
+                            }
+                            _ => {
+                                for (i, theme) in Theme::ALL.into_iter().enumerate() {
+                                    let chip = layout.capsule_theme_chip(row, i as i32);
+                                    let selected = theme == self.theme;
+                                    let hovered = hover == Some(Action::Theme(theme));
+                                    frame.control(chip, p, selected, hovered, hover_alpha);
+                                    frame.rounded(
+                                        Rect::new(chip.x + 10, chip.y + 13, 8, 8),
+                                        4,
+                                        theme.accent(),
+                                    );
+                                    frame.text(
+                                        chip.x + 24,
+                                        chip.y + 22,
+                                        13.0,
+                                        if selected || hovered { fg } else { muted },
+                                        theme.name(),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                CapsuleKind::Power => {
+                    let pending = self.pending_power;
+                    let items: [(Action, &str, Option<&str>, bool); 5] = [
+                        (Action::Lock, "Заблокировать", Some("L"), false),
+                        (Action::SessionLogout, "Завершить сеанс", Some("Q"), false),
+                        (
+                            Action::SystemPower(PowerAction::Suspend),
+                            "Сон",
+                            None,
+                            false,
+                        ),
+                        (
+                            Action::SystemPower(PowerAction::Reboot),
+                            if pending == Some(PowerAction::Reboot) {
+                                "Подтвердить перезагрузку?"
+                            } else {
+                                "Перезагрузка"
+                            },
+                            None,
+                            true,
+                        ),
+                        (
+                            Action::SystemPower(PowerAction::Shutdown),
+                            if pending == Some(PowerAction::Shutdown) {
+                                "Подтвердить выключение?"
+                            } else {
+                                "Выключение"
+                            },
+                            None,
+                            true,
+                        ),
+                    ];
+                    for (idx, (action, label, keyhint, destructive)) in items.iter().enumerate() {
+                        let row = layout.capsule_row(rows, idx as i32);
+                        if row.y < surface.y + 46 {
+                            continue;
+                        }
+                        let confirming = matches!(
+                            action,
+                            Action::SystemPower(p) if pending == Some(*p)
+                        );
+                        let hovered = hover == Some(*action);
+                        frame.rounded(
+                            row,
+                            p.radius_card,
+                            if confirming {
+                                Color {
+                                    a: 88,
+                                    ..if *destructive { p.danger } else { accent }
+                                }
+                            } else if hovered {
+                                Color {
+                                    a: 44,
+                                    ..if *destructive { p.danger } else { accent }
+                                }
+                            } else {
+                                Color {
+                                    a: 110,
+                                    ..p.surface_alt
+                                }
+                            },
+                        );
+                        frame.text_clipped(
+                            row.x + 14,
+                            row.y + 27,
+                            row.width as i32 - 70,
+                            13.5,
+                            if confirming {
+                                p.danger_text
+                            } else if *destructive {
+                                p.danger_soft
+                            } else {
+                                fg
+                            },
+                            label,
+                        );
+                        if let Some(keyhint) = keyhint {
+                            let badge =
+                                Rect::new(row.x + row.width as i32 - 52, row.y + 10, 40, 24);
+                            frame.rounded(badge, p.radius_control, Color { a: 36, ..accent });
+                            frame.text_centered(badge.x + 20, badge.y + 16, 12.0, accent, keyhint);
+                        }
+                    }
+                }
+            }
+
+            if rise >= p.radius_panel {
+                frame.rect(
+                    Rect::new(panel_rect.x + 16, divider_y, panel_rect.width - 32, 1),
+                    island_border,
+                );
+            }
+        } else {
+            frame.glass_card(bar, p.radius_panel, island_fill, island_border);
+        }
+
+        // Footer: emblem, clock/date, status, notifications
+        // and the four quick actions.
+        let by = bar.y;
+        frame.rounded(Rect::new(bar.x + 14, by + 15, 28, 28), 14, accent);
+        frame.rounded(Rect::new(bar.x + 19, by + 20, 18, 18), 9, p.logo_inner);
+        frame.rect(Rect::new(bar.x + 26, by + 24, 4, 10), accent);
+        let (time_str, date_str) = self.lock.format_now();
+        let short_date = date_str.split(',').next().unwrap_or(&date_str).trim();
+        let clock_x = bar.x + 93;
+        frame.text_centered(clock_x, by + 27, 18.0, fg, &time_str);
+        if !short_date.is_empty() {
+            frame.text_centered(clock_x, by + 44, 12.0, muted, short_date);
+        }
+        let status = layout.capsule_status_rect();
+        let bell = layout.capsule_bell_rect();
+        for (zone, action, active) in [
+            (status, Action::ControlCenter, self.control_center),
+            (bell, Action::ToggleDnd, self.notifications.do_not_disturb()),
+        ] {
+            frame.rect(Rect::new(zone.x - 6, by + 14, 1, 30), island_border);
+            if active || hover == Some(action) {
+                frame.control(zone, p, active, hover == Some(action), hover_alpha);
+            }
+        }
+        let cx = status.x + 10;
+        let net_connected = st.network.as_ref().is_some_and(|n| n.connected);
+        frame.rounded(
+            Rect::new(cx, by + 25, 8, 8),
+            4,
+            if net_connected { p.ok } else { accent },
+        );
+        let status_label = st.compact_label().unwrap_or_else(|| "Система".to_owned());
+        frame.text_clipped(cx + 14, by + 34, 156, 13.0, fg, &status_label);
+        let cx = bell.x + 10;
+        let dnd = self.notifications.do_not_disturb();
+        let active_notifs = self.notifications.active_count();
+        let suppressed = self.notifications.suppressed_count();
+        let bell_label = if dnd {
+            if suppressed > 0 {
+                format!("Тихо {suppressed}")
+            } else {
+                "Тихо".to_owned()
+            }
+        } else if active_notifs > 0 {
+            format!("Увед. {active_notifs}")
+        } else {
+            "Увед.".to_owned()
+        };
+        frame.rounded(
+            Rect::new(cx, by + 26, 6, 6),
+            3,
+            if dnd {
+                p.danger_soft
+            } else if active_notifs > 0 {
+                accent
+            } else {
+                muted
+            },
+        );
+        frame.text_clipped(
+            cx + 11,
+            by + 34,
+            78,
+            13.0,
+            if dnd { p.danger_text } else { fg },
+            &bell_label,
+        );
+
+        let panel_opaque = Color { a: 255, ..panel };
+        let button_actions = [
+            Action::Launcher,
+            Action::Terminal,
+            Action::Lock,
+            Action::PowerMenu,
+        ];
+        for (kind, action) in button_actions.iter().enumerate() {
+            let btn = layout.capsule_button(kind as i32);
+            let is_active = (kind == 0 && self.launcher) || (kind == 3 && self.power_menu);
+            let is_hover = hover == Some(*action);
+            frame.control(btn, p, is_active, is_hover, hover_alpha);
+            let glyph = if is_active || is_hover { fg } else { accent };
+            let bcx = btn.x + 17;
+            let bcy = btn.y + 17;
+            match kind {
+                0 => {
+                    // Mirror the tiles inside the rasterized button, including at fractional scales.
+                    let b = layout.rect(btn);
+                    let side = layout.pixel(6);
+                    let inset = layout.pixel(16) - side;
+                    for y in [inset, b.height as i32 - inset - side] {
+                        for x in [inset, b.width as i32 - inset - side] {
+                            frame.rounded_px(
+                                Rect::new(b.x + x, b.y + y, side as u32, side as u32),
+                                layout.pixel(2),
+                                glyph,
+                            );
+                        }
+                    }
+                }
+                1 => {
+                    for i in 0..6 {
+                        frame.rounded(Rect::new(bcx - 8 + i, bcy - 7 + i, 3, 3), 1, glyph);
+                        frame.rounded(Rect::new(bcx - 8 + i, bcy + 4 - i, 3, 3), 1, glyph);
+                    }
+                    frame.rounded(Rect::new(bcx + 1, bcy + 5, 7, 2), 1, glyph);
+                }
+                2 => {
+                    frame.rounded(Rect::new(bcx - 5, bcy - 8, 10, 12), 5, glyph);
+                    frame.rounded(Rect::new(bcx - 3, bcy - 6, 6, 8), 3, panel_opaque);
+                    frame.rounded(Rect::new(bcx - 7, bcy - 2, 14, 10), 3, glyph);
+                    frame.rounded(Rect::new(bcx - 1, bcy + 1, 2, 4), 1, panel_opaque);
+                }
+                _ => {
+                    frame.rounded(Rect::new(bcx - 7, bcy - 6, 14, 14), 7, p.danger_soft);
+                    frame.rounded(Rect::new(bcx - 5, bcy - 4, 10, 10), 5, panel_opaque);
+                    frame.rect(Rect::new(bcx - 3, bcy - 6, 6, 4), panel_opaque);
+                    frame.rounded(Rect::new(bcx - 1, bcy - 8, 2, 8), 1, p.danger_soft);
+                }
+            }
+        }
     }
 
     fn draw_oled_blank(&self, frame: &mut Frame<'_>, layout: Layout, now: Instant) {
@@ -1629,6 +2703,95 @@ struct Frame<'a> {
 }
 
 impl Frame<'_> {
+    fn control(&mut self, rect: Rect, p: &ThemePalette, selected: bool, hovered: bool, alpha: u8) {
+        let b = self.layout.rect(rect);
+        let radius = self.layout.pixel(p.radius_control);
+        if selected {
+            let edge = self.layout.pixel(1).max(1);
+            self.rounded_px(b, radius, p.accent);
+            let inner = Rect::new(
+                b.x + edge,
+                b.y + edge,
+                b.width.saturating_sub(2 * edge as u32),
+                b.height.saturating_sub(2 * edge as u32),
+            );
+            self.rounded_px(
+                inner,
+                (radius - edge).max(0),
+                Color {
+                    a: 255,
+                    ..p.surface_alt
+                },
+            );
+            self.rounded_px(
+                inner,
+                (radius - edge).max(0),
+                Color {
+                    a: if hovered { alpha.max(32) } else { 32 },
+                    ..p.accent
+                },
+            );
+        } else {
+            self.rounded_px(
+                b,
+                radius,
+                Color {
+                    a: 140,
+                    ..p.surface_alt
+                },
+            );
+            if hovered {
+                self.rounded_px(
+                    b,
+                    radius,
+                    Color {
+                        a: alpha,
+                        ..p.accent
+                    },
+                );
+            }
+        }
+    }
+
+    fn app_icon(&mut self, row: Rect, app: &DesktopApp, p: &ThemePalette) {
+        let (x, y) = (row.x + 28, row.y + 22);
+        let key = app.id.to_ascii_lowercase();
+        let tint = p.term_bright[1 + key.bytes().map(usize::from).sum::<usize>() % 6];
+        self.rounded(
+            Rect::new(x - 13, y - 13, 26, 26),
+            p.radius_control.min(9),
+            Color { a: 35, ..tint },
+        );
+        if ["firefox", "chromium", "browser"]
+            .iter()
+            .any(|s| key.contains(s))
+        {
+            self.rounded(Rect::new(x - 8, y - 8, 16, 16), 8, tint);
+            self.rounded(Rect::new(x - 6, y - 6, 12, 12), 6, p.logo_inner);
+            self.rect(Rect::new(x - 6, y - 1, 12, 2), tint);
+            self.rect(Rect::new(x - 1, y - 6, 2, 12), tint);
+        } else if ["thunar", "nautilus", "dolphin", "filemanager"]
+            .iter()
+            .any(|s| key.contains(s))
+        {
+            self.rounded(Rect::new(x - 8, y - 6, 8, 6), 2, tint);
+            self.rounded(Rect::new(x - 8, y - 4, 16, 11), 2, tint);
+        } else if key.contains("display") || key.contains("ame-settings") {
+            self.rounded(Rect::new(x - 8, y - 7, 16, 12), 2, tint);
+            self.rect(Rect::new(x - 6, y - 5, 12, 8), p.logo_inner);
+            self.rounded(Rect::new(x - 4, y + 6, 8, 2), 1, tint);
+        } else {
+            let initial = app
+                .name
+                .chars()
+                .next()
+                .unwrap_or('?')
+                .to_uppercase()
+                .to_string();
+            self.text_centered(x, y + 5, 14.0, tint, &initial);
+        }
+    }
+
     fn fill_screen(&mut self, color: Color) {
         self.canvas
             .rect(Rect::new(0, 0, self.width, self.height), color);
@@ -1649,12 +2812,11 @@ impl Frame<'_> {
     }
 
     fn rounded(&mut self, rect: Rect, radius: i32, color: Color) {
-        let r = self.layout.rect(rect);
-        let radius = self
-            .layout
-            .pixel(radius)
-            .min(r.width as i32 / 2)
-            .min(r.height as i32 / 2);
+        self.rounded_px(self.layout.rect(rect), self.layout.pixel(radius), color);
+    }
+
+    fn rounded_px(&mut self, r: Rect, radius: i32, color: Color) {
+        let radius = radius.min(r.width as i32 / 2).min(r.height as i32 / 2);
         let height = r.height as i32;
         self.canvas.rect(
             Rect::new(r.x, r.y + radius, r.width, (height - radius * 2) as u32),
@@ -1778,6 +2940,294 @@ mod tests {
     fn test_scene(theme: Theme, now: Instant) -> Option<Scene> {
         let lock = LockScreen::with_config(now, IdlePolicy::default(), None, "test".to_owned(), 0);
         Scene::with_lock(theme, lock, now).ok()
+    }
+
+    #[test]
+    fn capsule_design_renders_a_distinct_chrome() {
+        let now = Instant::now();
+        let Some(mut floating) = test_scene(Theme::Amaterasu, now) else {
+            return;
+        };
+        let Some(mut capsule) = test_scene(Theme::Amaterasu, now) else {
+            return;
+        };
+        capsule.design = Design::Capsule;
+        let len = pixel_count(1100, 700).expect("valid preview size");
+        let mut a = vec![0u32; len];
+        let mut b = vec![0u32; len];
+        floating
+            .draw(1100, 700, &mut a, None, now)
+            .expect("draw floating");
+        capsule
+            .draw(1100, 700, &mut b, None, now)
+            .expect("draw capsule");
+        assert_ne!(a, b);
+        // The floating top-center island is gone in the capsule chrome,
+        // and the capsule bar occupies the bottom center instead.
+        let top_center = 30 * 1100 + 550;
+        assert_ne!(b[top_center], a[top_center]);
+        let bottom_center = (700 - 40) * 1100 + 300;
+        assert_ne!(b[bottom_center], a[bottom_center]);
+    }
+
+    #[test]
+    fn capsule_launcher_glyph_is_centered_at_fractional_scales() {
+        let now = Instant::now();
+        let Some(mut scene) = test_scene(Theme::Sakura, now) else {
+            return;
+        };
+        scene.design = Design::Capsule;
+        scene.launcher = true;
+        for (width, height) in [(1100, 700), (1375, 875), (1920, 1080)] {
+            let layout = Layout::new(width, height);
+            let b = layout.rect(layout.capsule_button(0));
+            let mut pixels = vec![0; pixel_count(width, height).unwrap()];
+            scene.draw(width, height, &mut pixels, None, now).unwrap();
+            let tile = |x: u32, y: u32| {
+                pixels[((b.y as u32 + y) * width + b.x as u32 + x) as usize]
+                    == scene.theme.palette().fg.xrgb()
+            };
+            assert!(tile(b.width / 3, b.height / 3));
+            assert!(!tile(b.width / 2, b.height / 2));
+            for y in 0..b.height {
+                for x in 0..b.width {
+                    assert_eq!(tile(x, y), tile(b.width - 1 - x, y));
+                    assert_eq!(tile(x, y), tile(x, b.height - 1 - y));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn capsule_hit_idle_bar_buttons_and_zones() {
+        let now = Instant::now();
+        let Some(mut scene) = test_scene(Theme::Amaterasu, now) else {
+            return;
+        };
+        scene.design = Design::Capsule;
+        let layout = Layout::new(1100, 700);
+        let hit_center = |rect: Rect| {
+            layout.hit(
+                f64::from(rect.x + rect.width as i32 / 2),
+                f64::from(rect.y + rect.height as i32 / 2),
+                &scene,
+                now,
+            )
+        };
+        assert_eq!(hit_center(layout.capsule_button(0)), Some(Action::Launcher));
+        assert_eq!(hit_center(layout.capsule_button(1)), Some(Action::Terminal));
+        assert_eq!(hit_center(layout.capsule_button(2)), Some(Action::Lock));
+        assert_eq!(
+            hit_center(layout.capsule_button(3)),
+            Some(Action::PowerMenu)
+        );
+        assert_eq!(
+            hit_center(layout.capsule_status_rect()),
+            Some(Action::ControlCenter)
+        );
+        assert_eq!(
+            hit_center(layout.capsule_bell_rect()),
+            Some(Action::ToggleDnd)
+        );
+        let bar_edge = Rect::new(layout.capsule_bar().x + 2, layout.capsule_bar().y + 2, 4, 4);
+        assert_eq!(hit_center(bar_edge), Some(Action::PopupSurface));
+        assert_eq!(layout.hit(20.0, 20.0, &scene, now), None);
+    }
+
+    #[test]
+    fn capsule_hit_expanded_panel_rows() {
+        let now = Instant::now();
+        let Some(mut scene) = test_scene(Theme::Amaterasu, now) else {
+            return;
+        };
+        scene.design = Design::Capsule;
+        scene.apps = crate::apps::DesktopApp::sample_list();
+        let layout = Layout::new(1100, 700);
+        let hit_at = |scene: &Scene, rect: Rect| {
+            layout.hit(
+                f64::from(rect.x + rect.width as i32 / 2),
+                f64::from(rect.y + rect.height as i32 / 2),
+                scene,
+                now,
+            )
+        };
+
+        scene.launcher = true;
+        let rows = scene.capsule_panel_state(layout).unwrap().1;
+        assert_eq!(
+            hit_at(&scene, layout.capsule_row(rows, 0)),
+            Some(Action::Terminal)
+        );
+        assert_eq!(
+            hit_at(&scene, layout.capsule_row(rows, 2)),
+            Some(Action::Lock)
+        );
+        assert_eq!(
+            hit_at(&scene, layout.capsule_row(rows, 3)),
+            Some(Action::LaunchApp(0))
+        );
+        scene.launcher = false;
+
+        scene.control_center = true;
+        let rows = scene.capsule_panel_state(layout).unwrap().1;
+        let vol = layout.capsule_row(rows, 0);
+        assert_eq!(
+            hit_at(&scene, layout.capsule_row_plus(vol)),
+            Some(Action::VolumeUp)
+        );
+        assert_eq!(
+            hit_at(&scene, layout.capsule_row_minus(vol)),
+            Some(Action::VolumeDown)
+        );
+        assert_eq!(hit_at(&scene, vol), Some(Action::Slider(Slider::Volume)));
+        assert_eq!(
+            hit_at(&scene, layout.mute_button()),
+            Some(Action::ToggleMute)
+        );
+        let bri = layout.capsule_row(rows, 1);
+        assert_eq!(
+            hit_at(&scene, layout.capsule_row_minus(bri)),
+            Some(Action::BrightnessDown)
+        );
+        assert_eq!(
+            hit_at(&scene, layout.capsule_row(rows, 3)),
+            Some(Action::ToggleDnd)
+        );
+        let themes = layout.capsule_row(rows, 4);
+        assert_eq!(
+            hit_at(&scene, layout.capsule_theme_chip(themes, 2)),
+            Some(Action::Theme(Theme::Oled))
+        );
+        scene.control_center = false;
+
+        scene.power_menu = true;
+        let rows = scene.capsule_panel_state(layout).unwrap().1;
+        assert_eq!(
+            hit_at(&scene, layout.capsule_row(rows, 0)),
+            Some(Action::Lock)
+        );
+        assert_eq!(
+            hit_at(&scene, layout.capsule_row(rows, 4)),
+            Some(Action::SystemPower(PowerAction::Shutdown))
+        );
+    }
+
+    #[test]
+    fn capsule_footer_stays_interactive_and_toasts_clear_the_panel() {
+        let now = Instant::now();
+        let Some(mut scene) = test_scene(Theme::Sakura, now) else {
+            return;
+        };
+        scene.design = Design::Capsule;
+        scene.apps = DesktopApp::sample_list()
+            .into_iter()
+            .cycle()
+            .take(12)
+            .collect();
+        for _ in 0..4 {
+            scene.notify("AmeOS", "test", Urgency::Normal, now);
+        }
+        for (w, h) in [(640, 420), (1100, 700), (1920, 1080)] {
+            let layout = Layout::for_design(w, h, scene.design);
+            for panel in [
+                CapsuleKind::Launcher,
+                CapsuleKind::Control,
+                CapsuleKind::Power,
+            ] {
+                scene.close_popups();
+                scene.launcher = panel == CapsuleKind::Launcher;
+                scene.control_center = panel == CapsuleKind::Control;
+                scene.power_menu = panel == CapsuleKind::Power;
+                let hit = |r: Rect| {
+                    let r = layout.rect(r);
+                    layout.hit(
+                        r.x as f64 + r.width as f64 / 2.0,
+                        r.y as f64 + r.height as f64 / 2.0,
+                        &scene,
+                        now,
+                    )
+                };
+                assert_eq!(hit(layout.capsule_button(0)), Some(Action::Launcher));
+                assert_eq!(hit(layout.capsule_button(3)), Some(Action::PowerMenu));
+                assert_eq!(
+                    hit(layout.capsule_status_rect()),
+                    Some(Action::ControlCenter)
+                );
+                let rows = scene.capsule_panel_state(layout).unwrap().1;
+                let top = layout.capsule_panel(rows).0.y;
+                assert!(scene.toast(layout, 0).height > 0);
+                for (i, n) in scene.notifications.visible().into_iter().enumerate() {
+                    let r = scene.toast(layout, i);
+                    if r.height > 0 {
+                        assert!(r.y + r.height as i32 <= top);
+                        assert_eq!(hit(r), Some(Action::DismissNotification(n.id)));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn capsule_search_preserves_app_indices_across_pages() {
+        let now = Instant::now();
+        let Some(mut scene) = test_scene(Theme::Sakura, now) else {
+            return;
+        };
+        scene.design = Design::Capsule;
+        scene.launcher = true;
+        let l = Layout::for_design(640, 420, scene.design);
+        scene.apps = DesktopApp::sample_list()
+            .into_iter()
+            .cycle()
+            .take(15)
+            .collect();
+        scene.search = Some("ФАЙЛЫ".into());
+        assert_eq!(scene.selected_app(l), Some(Action::LaunchApp(1)));
+        scene.navigate_apps(l, 1);
+        assert_eq!(scene.selected_app(l), Some(Action::LaunchApp(4)));
+        scene.navigate_apps(l, 1);
+        assert_eq!(scene.selected_app(l), Some(Action::LaunchApp(7)));
+        scene.scroll_apps(l, 100);
+        assert_eq!(scene.app_page(l), (3, 2, 5));
+        assert_eq!(scene.selected_app(l), Some(Action::LaunchApp(10)));
+        scene.search = Some("absent-app".into());
+        assert_eq!(scene.selected_app(l), None);
+        scene.close_popups();
+        assert_eq!(scene.app_page(l), (0, 2, 15));
+    }
+
+    #[test]
+    fn capsule_slider_bounds_and_idle_rendering() {
+        let now = Instant::now();
+        let Some(mut scene) = test_scene(Theme::Sakura, now) else {
+            return;
+        };
+        scene.design = Design::Capsule;
+        let l = Layout::for_design(640, 420, scene.design);
+        for slider in [Slider::Volume, Slider::Brightness] {
+            let track = l.rect(l.slider_track(slider));
+            assert_eq!(
+                l.slider_value(slider, track.x as f64 + track.width as f64 / 2.0),
+                50
+            );
+            assert_eq!(l.slider_value(slider, 9999.0), 100);
+        }
+        assert_eq!(l.slider_value(Slider::Brightness, -50.0), 5);
+        assert_eq!(l.slider_value(Slider::Volume, -50.0), 0);
+        let mut active = vec![0; 640 * 420];
+        let mut other = active.clone();
+        scene.draw(640, 420, &mut active, None, now).unwrap();
+        scene
+            .draw(640, 420, &mut other, None, now + Duration::from_secs(190))
+            .unwrap();
+        assert!(other[0] < active[0]);
+        scene.lock.lock(now);
+        scene.draw(640, 420, &mut other, None, now).unwrap();
+        let mut expected = scene.background.clone();
+        Canvas::new(&mut expected, 640, 420, 640)
+            .unwrap()
+            .rect(Rect::new(0, 0, 640, 420), scene.theme.palette().lock_veil);
+        assert!(other[..640 * 60] == expected[..640 * 60]);
     }
 
     #[test]

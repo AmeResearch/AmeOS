@@ -522,6 +522,35 @@ pub fn next_brightness_target(current: u8, delta_percent: i8) -> u8 {
     }
 }
 
+#[cfg(feature = "window")]
+pub fn set_brightness_percent(value: u8) -> Option<u8> {
+    #[cfg(target_os = "freebsd")]
+    {
+        freebsd::set_brightness_percent(value.clamp(5, 100))
+    }
+    #[cfg(not(target_os = "freebsd"))]
+    {
+        let _ = value;
+        None
+    }
+}
+
+#[cfg(feature = "window")]
+pub fn set_volume_percent(value: u8, device: MixerDevice) -> Option<AudioInfo> {
+    #[cfg(target_os = "freebsd")]
+    {
+        freebsd::set_mixer(
+            &format!("{}.volume={}%", device.as_str(), value.min(100)),
+            device,
+        )
+    }
+    #[cfg(not(target_os = "freebsd"))]
+    {
+        let _ = (value, device);
+        None
+    }
+}
+
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn adjust_brightness(delta_percent: i8) -> Option<u8> {
     #[cfg(target_os = "freebsd")]
@@ -645,15 +674,17 @@ mod freebsd {
             .or_else(|| parse_freebsd_backlight(&read("backlight", &[])?))
     }
 
+    pub(super) fn set_brightness_percent(target: u8) -> Option<u8> {
+        let (ok, _, _) = run_bounded("backlight", &[&target.to_string()])?;
+        if !ok {
+            return None;
+        }
+        brightness().or(Some(target))
+    }
+
     pub(super) fn set_brightness(delta_percent: i8) -> Option<u8> {
         if let Some(cur) = brightness() {
-            let target = next_brightness_target(cur, delta_percent);
-            let target_str = target.to_string();
-            let (ok, _, _) = run_bounded("backlight", &[&target_str])?;
-            if !ok {
-                return None;
-            }
-            return brightness().or(Some(target));
+            return set_brightness_percent(next_brightness_target(cur, delta_percent));
         }
         // Never issue an unbounded relative decrease when the current level is
         // unknown, because `backlight decr` clamps at 0% and can blank a laptop screen.
