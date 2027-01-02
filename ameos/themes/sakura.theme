@@ -38,9 +38,9 @@ font_sans=DejaVu Sans
 font_mono=DejaVu Sans Mono
 font_size_ui=14
 font_size_mono=11
-radius_panel=14
-radius_card=12
-radius_control=8
+radius_panel=28
+radius_card=14
+radius_control=12
 spacing_unit=8
 
 # Procedural wallpaper palette

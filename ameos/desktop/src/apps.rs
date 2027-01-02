@@ -7,8 +7,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Maximum number of discovered desktop applications shown in the launcher.
-pub const MAX_LAUNCHER_APPS: usize = 4;
 const MAX_DESKTOP_FILE_BYTES: u64 = 64 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,7 +163,6 @@ pub fn discover_apps_in_desktops(
             .cmp(&b.name.to_lowercase())
             .then(a.id.cmp(&b.id))
     });
-    apps.truncate(MAX_LAUNCHER_APPS);
     apps
 }
 

@@ -3,7 +3,7 @@ use crate::{
     apps::DesktopApp,
     lock::{IdleState, UnlockResult},
     notifications::Urgency,
-    scene::{pixel_count, Action, Layout, PowerAction, Scene, Theme},
+    scene::{pixel_count, Action, Design, Layout, PowerAction, Scene, Slider, Theme},
     status::{self, MixerDevice},
 };
 use std::{
@@ -20,7 +20,7 @@ use std::{
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition},
-    event::{ElementState, Modifiers, MouseButton, WindowEvent},
+    event::{ElementState, Modifiers, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key, NamedKey},
     window::{Window, WindowId},
@@ -85,7 +85,7 @@ impl View {
         let point = pointer?;
         let size = self.window.inner_size();
         pixel_count(size.width, size.height).ok()?;
-        Layout::new(size.width, size.height).hit(point.x, point.y, scene, now)
+        Layout::for_design(size.width, size.height, scene.design).hit(point.x, point.y, scene, now)
     }
 
     fn redraw(
@@ -107,11 +107,60 @@ impl View {
         scene.draw(size.width, size.height, &mut buffer, hover, now)?;
         self.window.pre_present_notify();
         buffer.present()?;
+        if scene.animating(now) {
+            self.window.request_redraw();
+        }
         Ok(())
     }
 }
 
 impl Desktop {
+    fn layout(&self) -> Option<Layout> {
+        let size = self.view.as_ref()?.window.inner_size();
+        pixel_count(size.width, size.height).ok()?;
+        Some(Layout::for_design(
+            size.width,
+            size.height,
+            self.scene.design,
+        ))
+    }
+
+    fn update_drag(&mut self, slider: Slider) {
+        if let (Some(layout), Some(pointer)) = (self.layout(), self.pointer) {
+            self.scene.drag = Some((slider, layout.slider_value(slider, pointer.x)));
+            self.request_redraw();
+        }
+    }
+
+    fn finish_drag(&mut self, now: Instant) {
+        let Some((slider, value)) = self.scene.drag.take() else {
+            return;
+        };
+        if self.scene.lock.is_locked() || !self.scene.control_center {
+            return;
+        }
+        // Commit once on release so mouse motion never spawns mixer processes.
+        let st = &mut self.scene.status.current;
+        let ok = match slider {
+            Slider::Volume => {
+                let device = st.audio.as_ref().map_or(MixerDevice::Vol, |a| a.device);
+                status::set_volume_percent(value, device).map(|audio| st.audio = Some(audio))
+            }
+            Slider::Brightness => {
+                status::set_brightness_percent(value).map(|level| st.brightness = Some(level))
+            }
+        };
+        if ok.is_none() {
+            self.scene.notify(
+                "Центр управления",
+                "Не удалось изменить уровень",
+                Urgency::Normal,
+                now,
+            );
+        }
+        self.request_redraw();
+    }
+
     fn request_redraw(&self) {
         if let Some(view) = &self.view {
             view.window.request_redraw();
@@ -127,7 +176,12 @@ impl Desktop {
             return;
         }
 
+        let was_open = self.scene.launcher || self.scene.power_menu || self.scene.control_center;
         match action {
+            Some(Action::Slider(slider)) => self.update_drag(slider),
+            Some(Action::Search) => {
+                self.scene.search.get_or_insert_with(String::new);
+            }
             Some(Action::Theme(theme)) => {
                 self.scene.close_popups();
                 self.scene.theme = theme;
@@ -264,6 +318,12 @@ impl Desktop {
                 return;
             }
         }
+        if !was_open
+            && self.scene.design == Design::Capsule
+            && (self.scene.launcher || self.scene.power_menu || self.scene.control_center)
+        {
+            self.scene.opened_at = Some(now);
+        }
         self.request_redraw();
     }
 
@@ -328,17 +388,65 @@ impl Desktop {
     }
 
     fn handle_escape(&mut self) {
-        if self.scene.power_menu || self.scene.control_center {
-            self.scene.power_menu = false;
-            self.scene.control_center = false;
-            self.scene.pending_power = None;
+        if self.scene.search.take().is_some() {
+            self.scene.app_offset = 0;
+            self.scene.app_selection = None;
             self.request_redraw();
-        } else if self.scene.launcher {
-            self.scene.launcher = false;
+        } else if self.scene.power_menu || self.scene.control_center || self.scene.launcher {
+            self.scene.close_popups();
             self.request_redraw();
         } else if self.scene.notifications.dismiss_latest() {
             self.request_redraw();
         }
+    }
+
+    fn launcher_key(&mut self, key: &Key, now: Instant) -> bool {
+        if !self.scene.launcher || self.scene.design != Design::Capsule {
+            return false;
+        }
+        let Some(layout) = self.layout() else {
+            return false;
+        };
+        let mods = self.modifiers.state();
+        match key.as_ref() {
+            Key::Named(NamedKey::ArrowUp) => self.scene.navigate_apps(layout, -1),
+            Key::Named(NamedKey::ArrowDown) => self.scene.navigate_apps(layout, 1),
+            Key::Named(NamedKey::Escape) => return false,
+            Key::Character("/") if self.scene.search.is_none() => {
+                self.scene.search = Some(String::new())
+            }
+            Key::Character("f" | "F") if mods.control_key() => {
+                self.scene.search = Some(String::new());
+                self.scene.app_offset = 0;
+                self.scene.app_selection = None;
+            }
+            Key::Named(NamedKey::Enter) => {
+                if let Some(action) = self.scene.selected_app(layout) {
+                    self.activate(Some(action), now);
+                }
+            }
+            _ if self.scene.search.is_none() => return false,
+            _ => {
+                let query = self.scene.search.as_mut().unwrap();
+                match key.as_ref() {
+                    Key::Named(NamedKey::Backspace) => {
+                        query.pop();
+                    }
+                    Key::Named(NamedKey::Space) if query.chars().count() < 64 => query.push(' '),
+                    Key::Character(s)
+                        if !mods.control_key() && !mods.super_key() && !mods.alt_key() =>
+                    {
+                        let left = 64usize.saturating_sub(query.chars().count());
+                        query.extend(s.chars().filter(|ch| !ch.is_control()).take(left));
+                    }
+                    _ => return true,
+                }
+                self.scene.app_offset = 0;
+                self.scene.app_selection = None;
+            }
+        }
+        self.request_redraw();
+        true
     }
 
     fn handle_locked_key(&mut self, key: &Key, repeat: bool, now: Instant) {
@@ -460,6 +568,10 @@ impl ApplicationHandler for Desktop {
                     .and_then(|v| v.action_at(self.pointer, &self.scene, now));
                 self.pointer = Some(position);
                 let woke = self.scene.record_activity(now);
+                if let Some((slider, _)) = self.scene.drag {
+                    self.update_drag(slider);
+                    return;
+                }
                 let current = self
                     .view
                     .as_ref()
@@ -470,6 +582,43 @@ impl ApplicationHandler for Desktop {
             }
             WindowEvent::CursorLeft { .. } => {
                 self.pointer = None;
+                self.request_redraw();
+            }
+            WindowEvent::Focused(false) => {
+                self.scene.drag = None;
+                self.request_redraw();
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if self.scene.check_overdue_lock(now) {
+                    self.request_redraw();
+                    return;
+                }
+                self.finish_drag(now);
+            }
+            WindowEvent::MouseWheel { delta, .. }
+                if self.scene.launcher && self.scene.design == Design::Capsule =>
+            {
+                if self.scene.check_overdue_lock(now) {
+                    self.request_redraw();
+                    return;
+                }
+                if self.scene.lock.is_locked() {
+                    return;
+                }
+                self.scene.record_activity(now);
+                let dy = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => f64::from(y),
+                    MouseScrollDelta::PixelDelta(pos) => pos.y,
+                };
+                if let Some(layout) = self.layout() {
+                    if dy != 0.0 {
+                        self.scene.scroll_apps(layout, -dy.signum() as isize);
+                    }
+                }
                 self.request_redraw();
             }
             WindowEvent::MouseInput {
@@ -525,6 +674,9 @@ impl ApplicationHandler for Desktop {
                 } else {
                     if woke {
                         self.request_redraw();
+                    }
+                    if self.launcher_key(&event.logical_key, now) {
+                        return;
                     }
                     if !event.repeat {
                         match event.logical_key.as_ref() {

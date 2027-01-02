@@ -38,6 +38,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut preview_power = false;
     let mut preview_control = false;
     let mut preview_launcher = false;
+    let mut preview_capsule = false;
     let mut set_passcode = false;
     let mut clear_passcode = false;
     let mut sync_theme = false;
@@ -62,6 +63,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             Some("--preview-power") => preview_power = true,
             Some("--preview-control") => preview_control = true,
             Some("--preview-launcher") => preview_launcher = true,
+            Some("--preview-capsule") => preview_capsule = true,
             Some("--set-passcode") => set_passcode = true,
             Some("--clear-passcode") => clear_passcode = true,
             Some("--sync-theme") => sync_theme = true,
@@ -73,12 +75,15 @@ fn run() -> Result<(), Box<dyn Error>> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "Usage: amede [--theme amaterasu|sakura|oled] [--preview PATH.png] [--preview-notify] [--preview-locked] [--preview-power | --preview-control | --preview-launcher]\n       amede [--theme amaterasu|sakura|oled] --sync-theme\n       amede --play-chime | --export-chime PATH.wav\n       amede --set-passcode | --clear-passcode"
+                    "Usage: amede [--theme amaterasu|sakura|oled] [--preview PATH.png] [--preview-notify] [--preview-locked] [--preview-power | --preview-control | --preview-launcher] [--preview-capsule]\n       amede [--theme amaterasu|sakura|oled] --sync-theme\n       amede --play-chime | --export-chime PATH.wav\n       amede --set-passcode | --clear-passcode"
                 );
                 return Ok(());
             }
             _ => return Err(format!("unknown argument {}", arg.to_string_lossy()).into()),
         }
+    }
+    if preview_capsule && preview.is_none() {
+        return Err("--preview-capsule requires --preview PATH.png".into());
     }
     if set_passcode && clear_passcode {
         return Err("--set-passcode and --clear-passcode are mutually exclusive".into());
@@ -102,7 +107,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             || preview_locked
             || preview_power
             || preview_control
-            || preview_launcher)
+            || preview_launcher
+            || preview_capsule)
     {
         return Err("--sync-theme cannot be combined with passcode or preview flags".into());
     }
@@ -149,6 +155,10 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let mut scene = Scene::new(theme)?;
     let now = Instant::now();
+    if preview_capsule {
+        scene.design = scene::Design::Capsule;
+        scene.status.current = SystemStatus::sample(now);
+    }
     if preview_notify {
         scene.status.current = SystemStatus::sample(now);
         scene.notify("AmeOS", "Добро пожаловать в AmeDE", Urgency::Low, now);
@@ -175,7 +185,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     if preview_launcher {
         scene.status.current = SystemStatus::sample(now);
-        if scene.apps.is_empty() {
+        if preview_capsule || scene.apps.is_empty() {
             scene.apps = apps::DesktopApp::sample_list();
         }
         scene.launcher = true;
