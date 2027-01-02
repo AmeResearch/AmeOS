@@ -670,6 +670,7 @@ impl<B: BootBackend> App<B> {
                 #[cfg(target_os = "freebsd")]
                 if self.rc_mode && outcome == BootOutcome::Rebooted {
                     println!("Waiting for system reboot/poweroff...");
+                    // Let PID 1 complete shutdown before returning to the menu.
                     std::thread::sleep(Duration::from_secs(60));
                 }
                 #[cfg(not(target_os = "freebsd"))]

@@ -44,7 +44,7 @@
 - [x] Сохранение выбранной темы между запусками (`$XDG_CONFIG_HOME/amede/theme`).
 - [x] Валидируемый манифест пакетов `desktop-amd64.pkglist` и установщик `install-desktop-packages.sh`.
 - [x] Проверить на Xvfb (автоматический CI job `amede-xvfb-smoke` в `ameos-checks.yml`); проверка на физических хостах с GPU — по [руководству валидации](hardware-validation-guide.md).
-- [x] Системные уведомления и блокировка экрана (очередь/срочность/DND/spool в `notifications.rs`, экран блокировки, SHA-256 код доступа и OLED-защита от выгорания в `lock.rs`).
+- [x] Системные уведомления и блокировка экрана (очередь/срочность/DND/spool в `notifications.rs`, экран блокировки, хеширование кода доступа через Argon2id и OLED-защита от выгорания в `lock.rs`). Старые хеши `v1` по-прежнему принимаются; для перехода на Argon2id переустановите код через `amede --set-passcode`.
 - [x] Автоматическое включение пакетов в desktop-образ (`stage-desktop-packages.sh`, интеграция в `build-release.sh` с встраиванием офлайн-репозитория и `bsdinstall` hook `local.post-configure` в `disc1.iso`/`memstick.img`, поддержка `--packages-dir`, `--no-stage-packages` и `--with-rust-bins`).
 
 Критерий: образ загружается в VM, пользователь входит в AmeDE, запускает

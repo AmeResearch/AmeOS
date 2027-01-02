@@ -7,8 +7,6 @@ CLEANFILES+=	ame_coretemp_rs.o
 RUSTC?=	rustc
 RUST_TARGET?=	x86_64-unknown-none
 
-.include <bsd.kmod.mk>
-
 ame_coretemp_rs.o: ${.CURDIR}/src/lib.rs
 	${RUSTC} --target ${RUST_TARGET} --crate-type=lib --emit=obj \
 	    --edition=2021 -O -C panic=abort -C code-model=kernel \
@@ -17,3 +15,5 @@ ame_coretemp_rs.o: ${.CURDIR}/src/lib.rs
 	    -C llvm-args=-max-store-memcpy=256 \
 	    -C llvm-args=-max-store-memset=256 \
 	    --cfg kmod ${.CURDIR}/src/lib.rs -o ${.TARGET}
+
+.include <bsd.kmod.mk>

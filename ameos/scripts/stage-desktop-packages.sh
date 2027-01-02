@@ -74,40 +74,11 @@ fi
 
 scriptdir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(CDPATH= cd -- "$scriptdir/../.." && pwd -P)
-profile_conf="$root/ameos/profiles/$profile.conf"
+. "$scriptdir/desktop-packages-lib.sh"
 manifest="$root/ameos/packages/$profile.pkglist"
 
-[ -f "$profile_conf" ] || fail "profile not found: $profile_conf"
-
-# shellcheck source=/dev/null
-. "$profile_conf"
-[ "${WITH_PACKAGES:-no}" = yes ] || fail "$profile is not a package-enabled profile (WITH_PACKAGES!=yes)"
-[ -f "$manifest" ]     || fail "package manifest not found: $manifest"
-pkg_abi="${PKG_ABI:-}"
-pkg_repo_branch="${PKG_REPO_BRANCH:-}"
-[ -n "$pkg_abi" ]         || fail "$profile does not set PKG_ABI"
-[ -n "$pkg_repo_branch" ] || fail "$profile does not set PKG_REPO_BRANCH"
-case "$pkg_abi" in *[!A-Za-z0-9:._-]*) fail "invalid PKG_ABI: $pkg_abi" ;; esac
-case "$pkg_repo_branch" in *[!A-Za-z0-9._-]*) fail "invalid PKG_REPO_BRANCH: $pkg_repo_branch" ;; esac
-
-packages=
-count=0
-while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-    ''|[[:space:]]*|'#'*) continue ;;
-    esac
-    case "$line" in
-    -*|*[!A-Za-z0-9+_.-]*) fail "invalid package name in $manifest: $line" ;;
-    esac
-    if [ -n "$packages" ]; then
-        packages="${packages}
-${line}"
-    else
-        packages="$line"
-    fi
-    count=$((count + 1))
-done < "$manifest"
-[ "$count" -gt 0 ] || fail "manifest has no packages: $manifest"
+load_desktop_package_profile "$root/ameos/profiles/$profile.conf"
+read_desktop_package_manifest "$manifest"
 
 if [ "$mode" = verify ]; then
     repo_dir="$destdir/$pkg_abi"
@@ -125,23 +96,22 @@ if [ "$mode" = verify ]; then
     set -- $packages
     set +f
     for name in "$@"; do
-        found=$(find "$repo_dir/All" -type f -name "${name}-[0-9]*.pkg" | head -n 1)
+        found=$(find "$repo_dir/All" -type f -name "${name}-[0-9]*.pkg")
         [ -n "$found" ] || fail "offline repository $repo_dir is missing package archive for: $name"
     done
+
+    verify_offline_manifest "$destdir" "$pkg_abi"
+    verify_offline_bootstrap "$repo_dir/Latest/pkg.pkg"
+    expected=$(sed '1,/^staged_archives:$/d' "$offline_manifest")
+    actual=$(archive_inventory "$repo_dir") || fail "cannot hash offline repository archives: $repo_dir"
+    [ "$expected" = "$actual" ] || fail "offline repository archive inventory or checksum mismatch: $repo_dir"
 
     # On native FreeBSD with bootstrapped pkg, verify offline catalog resolution.
     if [ "$(uname -s)" = FreeBSD ] && command -v pkg >/dev/null 2>&1 && pkg -N >/dev/null 2>&1; then
         tmp_verify=$(mktemp -d "${TMPDIR:-/tmp}/ameos-pkg-verify.XXXXXX")
         trap 'rm -rf "$tmp_verify"' EXIT INT TERM
         mkdir -p "$tmp_verify/repos" "$tmp_verify/db"
-        cat > "$tmp_verify/repos/AmeOS-verify.conf" <<EOF
-AmeOS_verify: {
-  url: "file://${repo_dir}",
-  mirror_type: "none",
-  signature_type: "none",
-  enabled: yes
-}
-EOF
+        write_offline_repo_config "$repo_dir" "$offline_pubkey" > "$tmp_verify/repos/AmeOS-verify.conf"
         env ASSUME_ALWAYS_YES=yes INSTALL_AS_USER=yes REPO_AUTOUPDATE=no \
             pkg -o "ABI=$pkg_abi" -o "REPOS_DIR=$tmp_verify/repos" -o "PKG_DBDIR=$tmp_verify/db" \
             update -f >/dev/null
@@ -241,35 +211,32 @@ mkdir -p "$repo_dir/Latest"
 ln -fs "$pkg_rel" "$repo_dir/Latest/pkg.pkg"
 [ -f "$repo_dir/Latest/pkg.pkg" ] || fail "broken Latest/pkg.pkg symlink -> $pkg_rel"
 
-printf 'stage-desktop-packages: generating offline repository metadata...\n'
-env ASSUME_ALWAYS_YES=yes INSTALL_AS_USER=yes pkg repo "$repo_dir"
-
-cat > "$destdir/repos/AmeOS-offline.conf" <<'EOF'
-# Offline AmeOS desktop package repository staged during release build.
-AmeOS_offline: {
-  url: "file:///usr/ameos/packages/${ABI}",
-  mirror_type: "none",
-  signature_type: "none",
-  enabled: yes
+printf 'stage-desktop-packages: generating signed offline repository metadata...\n'
+# The release media carries only the public key. Keep the private key temporary.
+repo_key="$tmp_stage/pkg-repo.key"
+(umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$repo_key" 2> "$tmp_stage/keygen.log") || {
+    cat "$tmp_stage/keygen.log" >&2
+    fail 'cannot generate offline repository signing key'
 }
-EOF
+openssl pkey -in "$repo_key" -pubout -out "$destdir/pkg-repo.pub"
+env ASSUME_ALWAYS_YES=yes INSTALL_AS_USER=yes pkg repo "$repo_dir" "$repo_key"
+write_offline_repo_config '/usr/ameos/packages/${ABI}' /usr/ameos/packages/pkg-repo.pub > "$destdir/repos/AmeOS-offline.conf"
 
 cp "$manifest" "$destdir/$profile.pkglist"
 
-# Record staged package inventory recursively (including All/Hashed/) for build provenance.
+# Record and sign every archive checksum, including the standalone bootstrap.
+bootstrap_sha256=$(archive_sha256 "$repo_dir/Latest/pkg.pkg")
+inventory=$(archive_inventory "$repo_dir") || fail "cannot hash offline repository archives: $repo_dir"
 {
     printf 'profile=%s\n' "$profile"
     printf 'pkg_abi=%s\n' "$pkg_abi"
     printf 'pkg_repo_branch=%s\n' "$pkg_repo_branch"
     printf 'pkg_bootstrap=%s\n' "${pkg_rel#../All/}"
+    printf 'pkg_bootstrap_sha256=%s\n' "$bootstrap_sha256"
     printf 'requested_count=%s\n' "$count"
     printf 'staged_archives:\n'
-    if [ -d "$repo_dir/All" ]; then
-        (
-            cd "$repo_dir/All"
-            find . -type f -name '*.pkg' | sed 's|^\./||' | LC_ALL=C sort | sed 's/^/  /'
-        )
-    fi
+    printf '%s\n' "$inventory"
 } > "$destdir/PACKAGES-MANIFEST.txt"
+openssl dgst -sha256 -sign "$repo_key" -out "$destdir/PACKAGES-MANIFEST.txt.sig" "$destdir/PACKAGES-MANIFEST.txt"
 
 printf 'stage-desktop-packages: staged offline repository in %s\n' "$repo_dir"

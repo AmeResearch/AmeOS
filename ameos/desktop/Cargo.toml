@@ -11,7 +11,10 @@ window = ["dep:softbuffer", "dep:winit"]
 
 [dependencies]
 ame-gfx = { path = "../graphics" }
+argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "zeroize"] }
 fontdue = "0.9.3"
+getrandom = "0.3.4"
 png = "0.17.16"
 softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"], optional = true }
+subtle = "2.6.1"
 winit = { version = "0.30.12", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"], optional = true }

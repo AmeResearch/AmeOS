@@ -97,8 +97,8 @@ install_rc_conf_local_preserving_user() {
         while IFS= read -r line || [ -n "$line" ]; do
             case "$line" in
             ''|'#'*) continue ;;
-            # Never override bsdinstall hostname, service, or ZFS selections.
-            hostname=*|': "${hostname:='*|ntpd_enable=*|ntpd_flags=*|zfs_enable=*)
+            # ZFS is enabled by the installer only when selected.
+            hostname=*|': "${hostname:='*|zfs_enable=*)
                 continue
                 ;;
             *=*)
@@ -126,6 +126,16 @@ staged=$(read_meta STAGED_PACKAGES "$media_dir/profile.env")
 [ -n "$profile" ] || profile=desktop-amd64
 case "$profile" in
 *[!a-zA-Z0-9._-]*|*..*) report_failure "invalid profile in profile.env: $profile" ;;
+esac
+case "${staged:-no}" in
+yes)
+    case "$pkg_abi" in
+    ''|.|..|*[!A-Za-z0-9:._-]*) report_failure "missing or invalid PKG_ABI in profile.env: $pkg_abi" "$profile" ;;
+    esac
+    [ -d "$media_dir/packages/$pkg_abi" ] || report_failure "missing staged package repo: $media_dir/packages/$pkg_abi" "$profile"
+    ;;
+no) ;;
+*) report_failure "invalid STAGED_PACKAGES in profile.env: $staged" "$profile" ;;
 esac
 
 # 1. Apply the rendered AmeOS overlay into a staging dir first so we can merge
@@ -165,10 +175,13 @@ fi
 if [ -f "$media_dir/install-desktop-packages.sh" ]; then
     cp "$media_dir/install-desktop-packages.sh" "$share_dir/install-desktop-packages.sh"
     chmod 755 "$share_dir/install-desktop-packages.sh"
+    if [ -f "$media_dir/desktop-packages-lib.sh" ]; then
+        install -m 644 "$media_dir/desktop-packages-lib.sh" "$share_dir/desktop-packages-lib.sh"
+    fi
 fi
 
 # 3. Install staged offline desktop packages into the target system if present.
-if [ "${staged:-no}" = yes ] && [ -n "$pkg_abi" ] && [ -d "$media_dir/packages/$pkg_abi" ]; then
+if [ "$staged" = yes ]; then
     [ -f "$media_dir/install-desktop-packages.sh" ] \
         || report_failure 'missing install-desktop-packages.sh on media' "$profile"
     [ -f "$media_dir/$profile.pkglist" ] \

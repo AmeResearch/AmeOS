@@ -69,6 +69,7 @@ try {
     'WITH_PACKAGES="yes"\nPKG_ABI="FreeBSD:16:amd64"\nPKG_REPO_BRANCH="latest"\n');
   // Minimal overlay with token-bearing files, desktop-only files, and the meta README
   write('ameos/overlay/README.md', '# meta — not installed\n');
+  write('ameos/overlay/usr/local/share/doc/ameos/README.md', '# installed documentation\n');
   write('ameos/overlay/etc/os-release',
     'NAME="AmeOS"\nVERSION="@AMEOS_VERSION@"\nBUILD_ID="@SOURCE_COMMIT@"\n' +
     'VARIANT="@AMEOS_VARIANT@"\nVARIANT_ID=@AMEOS_VARIANT_ID@\n' +
@@ -142,8 +143,9 @@ try {
     assert.match(result.stdout, /would install.*os-release/);
     assert.match(result.stdout, /would install.*loader\.conf\.local/);
     assert.match(result.stdout, /would install.*sample-bin/);
-    // README.md and desktop-only files are excluded on console profiles
-    assert.doesNotMatch(result.stdout, /README/);
+    // Exclude the overlay's README, but keep documentation inside the image.
+    assert.doesNotMatch(result.stdout, /would install: \/README\.md/);
+    assert.match(result.stdout, /would install: \/usr\/local\/share\/doc\/ameos\/README\.md/);
     assert.doesNotMatch(result.stdout, /AmeOS\.conf/);
     assert.doesNotMatch(result.stdout, /foot\.ini/);
     assert.doesNotMatch(result.stdout, /wayfire-amede\.ini/);
@@ -168,6 +170,7 @@ try {
   check('tokens are substituted in installed files', () => {
     const { result, destdir: d } = invoke();
     assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.existsSync(path.join(d, 'usr/local/share/doc/ameos/README.md')), true);
     const osRelease = fs.readFileSync(path.join(d, 'etc/os-release'), 'utf8');
     assert.match(osRelease, /VERSION="0\.2-b"/);
     assert.match(osRelease, new RegExp(`BUILD_ID="${head}"`));
@@ -199,7 +202,9 @@ try {
   });
 
   check('desktop profile installs pkg config and Wayfire session with Desktop variant', () => {
-    const { result, destdir: d } = invoke([], 'desktop-amd64');
+    const d = path.join(temp, 'desktop-with-restrictive-umask');
+    fs.mkdirSync(d);
+    const result = run(['-c', 'umask 077; . "$0"', script, '--profile', 'desktop-amd64', '--destdir', posix(d)]);
     assert.equal(result.status, 0, result.stderr);
     const osRelease = fs.readFileSync(path.join(d, 'etc/os-release'), 'utf8');
     assert.match(osRelease, /VERSION="0\.3-dev"/);
@@ -212,6 +217,10 @@ try {
     assert.doesNotMatch(pkgConf, /@\w+@/);
     assert.equal(fs.existsSync(path.join(d, 'etc/xdg/foot/foot.ini')), true);
     assert.equal(fs.existsSync(path.join(d, 'etc/xdg/wayfire/wayfire-amede.ini')), true);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(path.join(d, 'etc/xdg/wayfire')).mode & 0o777, 0o755);
+      assert.equal(fs.statSync(path.join(d, 'etc/xdg/wayfire/wayfire-amede.ini')).mode & 0o777, 0o644);
+    }
     assert.equal(fs.existsSync(path.join(d, 'usr/local/bin/amede-session')), true);
     assert.equal(fs.existsSync(path.join(d, 'usr/local/bin/ame-notify')), true);
     assert.equal(fs.existsSync(path.join(d, 'usr/local/bin/ame-theme')), true);
@@ -259,7 +268,7 @@ try {
         e.isDirectory() ? walk(path.join(dir, e.name)) : [e.name]);
     }
     const names = walk(d);
-    assert.ok(names.every(n => !n.endsWith('.apply-overlay.tmp')));
+    assert.ok(names.every(n => !n.includes('.apply-overlay.')));
   });
 
   // ── Error paths ───────────────────────────────────────────────────────────

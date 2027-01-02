@@ -77,6 +77,17 @@ function reject(result, pattern) {
   assert.equal(fs.existsSync(result.work), result.existed, 'rejected command changed path existence');
 }
 
+function assertFullMediaOnly(work, release) {
+  const artifacts = path.join(work, 'artifacts');
+  for (const image of ['bootonly.iso', 'mini-memstick.img']) {
+    assert.equal(fs.existsSync(path.join(artifacts, `${release}-${image}`)), false);
+  }
+  for (const checksum of ['CHECKSUM.SHA256', 'CHECKSUM.SHA512']) {
+    const files = fs.readFileSync(path.join(artifacts, checksum), 'utf8').trim().split('\n');
+    assert.deepEqual(files, [...['disc1.iso', 'memstick.img', 'overlay.tar'].map(name => `${release}-${name}`), 'ftp/MANIFEST']);
+  }
+}
+
 try {
   fs.mkdirSync(repo);
   git('init', '-q');
@@ -88,7 +99,7 @@ try {
   for (const relative of ['.gitattributes', 'scripts/build-release.sh', 'scripts/apply-overlay.sh',
     'scripts/stage-desktop-packages.sh', 'scripts/install-desktop-packages.sh',
     'scripts/bsdinstall-post-configure.sh', 'scripts/build-loader.sh',
-    'scripts/build-desktop.sh', 'scripts/sign-release.sh',
+    'scripts/build-desktop.sh', 'scripts/build-rust-bin.sh', 'scripts/desktop-packages-lib.sh', 'scripts/sign-release.sh',
     'profiles/base-amd64.conf', 'profiles/base-amd64.src.conf',
     'profiles/compact-amd64.conf', 'profiles/compact-amd64.src.conf',
     'profiles/desktop-amd64.conf', 'profiles/desktop-amd64.src.conf',
@@ -118,6 +129,7 @@ try {
     assert.equal(result.status, 0, result.stderr);
     assert.ok(result.stdout.includes(`Source snapshot: ${head}`));
     assert.ok(result.stdout.includes(`Pinned FreeBSD base: ${base}`));
+    assert.match(result.stdout, /Overlay: rendered to .*overlay\.tar \(apply manually after install\)/);
     assert.equal(fs.existsSync(result.work), false);
     assert.equal(git('status', '--porcelain'), '');
   });
@@ -190,8 +202,11 @@ try {
   tool('df', 'printf "Filesystem 1024-blocks Used Available Capacity Mounted\\nfixture 67108864 0 %s 0%% /\\n" "${AMEOS_TEST_FREE_KIB:-67108864}"');
   tool('sysctl', 'echo 3176628224');
   tool('swapinfo', 'echo "Device 1K-blocks Used Avail Capacity"');
-  for (const name of ['sha256', 'sha512', 'makefs', 'mkimg', 'etdump']) {
-    tool(name, 'echo fixture-checksum');
+  for (const name of ['sha256', 'sha512']) {
+    tool(name, 'printf "%s\\n" "$@"');
+  }
+  for (const name of ['makefs', 'mkimg', 'etdump']) {
+    tool(name, ':');
   }
   tool('make', `
 # Support make -V .OBJDIR query cleanly without logging it as a build stage.
@@ -207,11 +222,13 @@ printf '%s|%s|%s|%s\\n' "$*" "$MAKEOBJDIRPREFIX" "\${MAKEFLAGS-unset}" "$SOURCE_
 stage=
 dest=
 release=
+images='disc1.iso bootonly.iso memstick.img mini-memstick.img'
 for arg do
   case "$arg" in
   buildworld|buildkernel|obj|disc1|release|install) stage=$arg ;;
   DESTDIR=*) dest=\${arg#DESTDIR=} ;;
   OSRELEASE=*) release=\${arg#OSRELEASE=} ;;
+  IMAGES=*) images=\${arg#IMAGES=} ;;
   esac
 done
 if [ "$stage" = "\${AMEOS_TEST_FAIL_STAGE-}" ]; then
@@ -226,8 +243,11 @@ if [ "$stage" = disc1 ]; then
   printf '#mtree 2.0\\n./usr type=dir uname=root gname=wheel mode=0755\\n' > "$MAKEOBJDIRPREFIX/release/disc1/METALOG"
 fi
 if [ "$stage" = install ] && [ "\${AMEOS_TEST_NO_MEDIA-}" != yes ]; then
-  printf 'fixture ISO\\n' > "$dest/$release-disc1.iso"
-  printf 'fixture USB\\n' > "$dest/$release-memstick.img"
+  mkdir "$dest/ftp"
+  printf 'fixture dist manifest\\n' > "$dest/ftp/MANIFEST"
+  for image in $images; do
+    printf 'fixture media\\n' > "$dest/$release-$image"
+  done
 fi`);
   tool('mtree', `
 if [ "\${1:-}" = -c ]; then
@@ -290,10 +310,16 @@ mkdir -p "$target_dir"
 printf 'fake-bin-%s\\n' "$pkg" > "$target_dir/$pkg"
 chmod 755 "$target_dir/$pkg"`);
   tool('signify', `
+mode=$1
 msg=; out=
 while [ "$#" -gt 0 ]; do
   case "$1" in -m) msg=$2; shift 2 ;; -x) out=$2; shift 2 ;; *) shift ;; esac
 done
+if [ "$mode" = -C ]; then
+  [ "\${AMEOS_TEST_BAD_SIGNATURE:-no}" != yes ]
+  grep -q '^FAKE_SIG$' "$out"
+  exit
+fi
 printf 'untrusted comment: test sig\\nFAKE_SIG\\n' > "$out"
 cat "$msg" >> "$out"`);
   const calls = path.join(temp, 'calls.txt');
@@ -356,7 +382,7 @@ cat "$msg" >> "$out"`);
     const stagedOsRelease = fs.readFileSync(path.join(result.work, 'overlay/etc/os-release'), 'utf8');
     assert.ok(stagedOsRelease.includes(`BUILD_ID="${head}"`));
     assert.ok(stagedOsRelease.includes('VARIANT="Console"'));
-    assert.ok(fs.existsSync(path.join(result.work, 'artifacts/CHECKSUM.SHA256')));
+    assertFullMediaOnly(result.work, 'AmeOS-0.1-dev-amd64');
     assert.equal(git('status', '--porcelain'), '');
   });
   check('missing media is a failure even when make succeeds', () => {
@@ -403,6 +429,7 @@ cat "$msg" >> "$out"`);
     const disc1 = path.join(result.work, 'obj/release/disc1');
     assert.equal(fs.existsSync(path.join(disc1, 'usr/ameos/overlay.tar')), true);
     assert.equal(fs.existsSync(path.join(disc1, 'usr/ameos/install-desktop-packages.sh')), true);
+    assert.equal(fs.existsSync(path.join(disc1, 'usr/ameos/desktop-packages-lib.sh')), true);
     assert.equal(fs.existsSync(path.join(disc1, 'usr/ameos/desktop-amd64.pkglist')), true);
     assert.equal(fs.existsSync(path.join(disc1, `usr/ameos/packages/${desktopAbi}/Latest/pkg.pkg`)), true);
     assert.equal(fs.existsSync(path.join(disc1, 'usr/libexec/bsdinstall/local.post-configure')), true);
@@ -412,6 +439,7 @@ cat "$msg" >> "$out"`);
     const profileEnv = fs.readFileSync(path.join(disc1, 'usr/ameos/profile.env'), 'utf8');
     assert.match(profileEnv, /STAGED_PACKAGES=yes/);
     assert.equal(fs.existsSync(path.join(result.work, 'artifacts/PACKAGES-MANIFEST.txt')), true);
+    assertFullMediaOnly(result.work, 'AmeOS-0.3-dev-amd64');
     const info = fs.readFileSync(path.join(result.work, 'artifacts/BUILD-INFO.txt'), 'utf8');
     assert.match(info, /with_packages=yes/);
     assert.match(info, /staged_packages=yes/);
@@ -467,6 +495,7 @@ cat "$msg" >> "$out"`);
     fs.mkdirSync(leakRepo, { recursive: true });
     const leakedKey = path.join(leakRepo, 'release.sec');
     fs.writeFileSync(leakedKey, 'SECRET\n');
+    fs.writeFileSync(path.join(leakRepo, 'release.pub'), 'PUBLIC\n');
     reject(
       invoke(['--plan', '--profile', 'desktop-amd64', '--packages-dir', posix(leakRepo), '--sign-key', posix(leakedKey)]),
       /must not reside inside --packages-dir/,
@@ -474,6 +503,7 @@ cat "$msg" >> "$out"`);
 
     const key = path.join(temp, 'release.sec');
     fs.writeFileSync(key, 'untrusted comment: sec\nSECRET\n');
+    fs.writeFileSync(path.join(temp, 'release.pub'), 'PUBLIC\n');
     const plan = invoke(['--plan', '--sign-key', posix(key)]);
     assert.equal(plan.status, 0, plan.stderr);
     assert.match(plan.stdout, /Release signing: enabled/);
@@ -482,6 +512,10 @@ cat "$msg" >> "$out"`);
     assert.equal(build.status, 0, `${build.stdout}\n${build.stderr}`);
     assert.match(fs.readFileSync(path.join(build.work, 'artifacts/CHECKSUM.SHA256.sig'), 'utf8'), /FAKE_SIG/);
     assert.match(fs.readFileSync(path.join(build.work, 'artifacts/CHECKSUM.SHA512.sig'), 'utf8'), /FAKE_SIG/);
+    assert.match(build.stdout, /verified signatures and artifact checksums/);
+    const bad = invoke(['--sign-key', posix(key)], { ...env, AMEOS_TEST_BAD_SIGNATURE: 'yes' });
+    assert.notEqual(bad.status, 0);
+    assert.doesNotMatch(bad.stdout, /Release media created/);
   });
 
   console.log(`${passed} checks passed; no FreeBSD compilation was performed.`);

@@ -121,6 +121,18 @@ esac
     assert.equal(rv.status, 0, rv.stderr);
     assert.match(rv.stdout, /verified signatures/);
 
+    const sig512 = path.join(art, 'CHECKSUM.SHA512.sig');
+    const originalSig = fs.readFileSync(sig512);
+    fs.unlinkSync(sig512);
+    const missing = run([script, '--verify', '--pubkey', posix(pub), '--artifacts-dir', posix(art)]);
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /CHECKSUM.SHA512.sig/);
+    fs.writeFileSync(sig512, originalSig);
+    fs.appendFileSync(path.join(art, 'CHECKSUM.SHA512'), 'tampered\n');
+    const modified = run([script, '--verify', '--pubkey', posix(pub), '--artifacts-dir', posix(art)]);
+    assert.notEqual(modified.status, 0);
+    assert.match(modified.stderr, /differs from the signed manifest/);
+
     // Tampered signature must fail verification
     fs.writeFileSync(path.join(art, 'CHECKSUM.SHA256.sig'), 'TAMPERED\n');
     const bad = run([script, '--verify', '--pubkey', posix(pub), '--artifacts-dir', posix(art)]);

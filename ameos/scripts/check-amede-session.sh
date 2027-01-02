@@ -20,6 +20,13 @@ session="$root/ameos/overlay/usr/local/share/wayland-sessions/amede.desktop"
 [ -x "$launcher" ] || fail "session launcher is not executable: $launcher"
 [ -f "$desktop_copy" ] || fail "missing desktop session launcher copy: $desktop_copy"
 cmp -s "$launcher" "$desktop_copy" || fail "desktop/session/amede-session drifted from $launcher"
+for tool in ame-net ame-update ameos-hw-report ame-notify ame-term-idle ame-theme ame-locale ame-display ameos-setup-user; do
+    cmp -s "$scriptdir/$tool" "$root/ameos/overlay/usr/local/bin/$tool" || fail "overlay copy of $tool drifted from scripts/$tool"
+done
+cmp -s "$scriptdir/ame-be" "$root/ameos/overlay/usr/local/sbin/ame-be" || fail 'overlay copy of ame-be drifted from scripts/ame-be'
+for theme in amaterasu sakura oled; do
+    cmp -s "$root/ameos/themes/$theme.theme" "$root/ameos/overlay/usr/local/share/ameos/themes/$theme.theme" || fail "overlay copy of $theme.theme drifted from themes/$theme.theme"
+done
 [ -f "$session" ] || fail "missing XDG session file: $session"
 
 # Keep this validator deliberately small and format-aware: it checks the

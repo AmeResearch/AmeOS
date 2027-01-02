@@ -24,6 +24,7 @@
 #   @PKG_ABI@           from the profile .conf (package profiles)
 #   @PKG_REPO_BRANCH@   from the profile .conf (package profiles)
 set -eu
+umask 022
 
 fail() { printf 'apply-overlay: %s\n' "$*" >&2; exit 1; }
 
@@ -141,7 +142,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-find "$overlay" -type f ! -name 'README.md' > "$raw_list"
+find "$overlay" -type f ! -path "$overlay/README.md" > "$raw_list"
 LC_ALL=C sort "$raw_list" > "$list_file"
 
 while IFS= read -r src; do
@@ -170,7 +171,7 @@ while IFS= read -r src; do
 
     # Substitute tokens.  Use a temp file so a failure mid-write doesn't
     # leave a partially-written destination.
-    tmp="${dest}.apply-overlay.tmp"
+    tmp=$(mktemp "${dest}.apply-overlay.XXXXXX")
     active_tmp="$tmp"
     # Binary files (any NUL byte) are copied verbatim: running sed over them
     # would corrupt them or fail on BSD sed with "illegal byte sequence".
@@ -195,6 +196,7 @@ while IFS= read -r src; do
     usr/local/sbin/*|usr/local/bin/*|usr/sbin/*|usr/bin/*|etc/rc.d/*)
         chmod 755 "$tmp"
         ;;
+    *) chmod 644 "$tmp" ;;
     esac
 
     mv "$tmp" "$dest"

@@ -24,7 +24,8 @@ and filters desktop-only files based on the selected build profile.
 | `boot/loader.conf.local` | All | FreeBSD loader branding, 5s autoboot delay, ZFS load defaults |
 | `etc/os-release` | All | Standard `os-release` identification including `VARIANT`/`BUILD_ID` |
 | `etc/motd.template` | All | Login message rendered at boot |
-| `etc/rc.conf.local` | All | Default AmeOS rc settings (`hostname`, `zfs_enable`, optional `ame_loader_*`) |
+| `etc/rc.conf.local` | All | Default AmeOS rc settings (`hostname`, NTP, `zfs_enable`, optional `ame_loader_*`) |
+| `etc/sysctl.conf.local` | All | AmeOS kernel tunables |
 | `etc/rc.d/ame-loader` | All | `rc.d` service script for the interactive `ame-loader` boot menu |
 | `usr/local/sbin/ame-be` | All | Safe ZFS Boot Environment snapshot/rollback/prune wrapper around `bectl(8)` (kept identical to `ameos/scripts/ame-be`) |
 | `usr/local/bin/ame-net` | All | FreeBSD network, DHCP, DNS, and safe `wpa_supplicant` Wi-Fi CLI (kept identical to `ameos/scripts/ame-net`) |
@@ -36,6 +37,7 @@ and filters desktop-only files based on the selected build profile.
 | `etc/xdg/wayfire/wayfire-amede.ini` | `WITH_PACKAGES=yes` only | System default Wayfire configuration launching AmeDE (with themed decorations and `us,ru` layout) |
 | `usr/local/bin/amede-session` | `WITH_PACKAGES=yes` only | Wayfire/AmeDE Wayland session launcher with safe `locale.env`/Fcitx5 support (kept identical to `ameos/desktop/session/amede-session`) |
 | `usr/local/bin/ame-notify` | `WITH_PACKAGES=yes` only | Atomic CLI notifier for AmeDE's `amede-notify.d/` drop-in spool (kept identical to `ameos/scripts/ame-notify`) |
+| `usr/local/bin/ame-term-idle` | `WITH_PACKAGES=yes` only | Idle terminal session helper (kept identical to `ameos/scripts/ame-term-idle`) |
 | `usr/local/bin/ame-theme` | `WITH_PACKAGES=yes` only | Theme switcher and `AmeDE`/`foot`/`Wayfire` synchronizer (kept identical to `ameos/scripts/ame-theme`) |
 | `usr/local/bin/ame-locale` | `WITH_PACKAGES=yes` only | RU/EN/JA locale, Wayfire keyboard layout, and Fcitx5 IME manager (kept identical to `ameos/scripts/ame-locale`) |
 | `usr/local/bin/ame-display` | `WITH_PACKAGES=yes` only | Wayfire monitor, multi-output layout, and fractional HiDPI scale CLI (kept identical to `ameos/scripts/ame-display`) |

@@ -145,7 +145,9 @@ validate_recipe() {
     grep -q "^name: \"$pkg\"\$" "$manifest_in" || fail "$manifest_in name mismatch for $pkg"
     grep -q '^prefix: "/usr/local"$' "$manifest_in" || fail "$manifest_in missing /usr/local prefix"
     grep -q '^licenses: \["BSD2CLAUSE"\]$' "$manifest_in" || fail "$manifest_in missing BSD2CLAUSE license"
-    [ -s "$plist" ] || fail "empty plist: $plist"
+    if ! grep -Eqv '^[[:space:]]*($|#)' "$plist"; then
+        fail "empty or unreadable plist: $plist"
+    fi
 
     case "$pkg" in
     ameos-themes)
@@ -258,7 +260,7 @@ if [ "$mode" = plan ]; then
     printf '  Packages: %s\n' "$selected_pkgs"
     for pkg in $selected_pkgs; do
         validate_recipe "$pkg"
-        entries=$(grep -Evc '^[[:space:]]*($|#)' "$ports_dir/$pkg/pkg-plist")
+        entries=$(awk '!/^[[:space:]]*($|#)/ { count++ } END { print count + 0 }' "$ports_dir/$pkg/pkg-plist")
         printf '  - %s (%s files)\n' "$pkg" "$entries"
     done
     printf 'Plan only: use --validate, --stage-only --outdir DIR, or --build --outdir DIR.\n'
@@ -293,6 +295,7 @@ fi
 # ── Native FreeBSD `pkg create` ───────────────────────────────────────────────
 pkg_bin=${AMEOS_PKG_BIN:-pkg}
 command -v "$pkg_bin" >/dev/null 2>&1 || fail "pkg tool not found: $pkg_bin (required for --build)"
+"$pkg_bin" -N >/dev/null 2>&1 || fail 'pkg is not bootstrapped; run: pkg bootstrap'
 
 mkdir -p "$outdir/packages"
 for pkg in $selected_pkgs; do
@@ -302,7 +305,15 @@ for pkg in $selected_pkgs; do
         -p "$pkg_work/pkg-plist" \
         -r "$pkg_work/root" \
         -o "$outdir/packages"
+    [ -s "$outdir/packages/$pkg-$pkg_version.pkg" ] || fail "pkg did not create $pkg-$pkg_version.pkg"
     printf 'build-pkgs: created %s-%s.pkg in %s/packages\n' "$pkg" "$pkg_version" "$outdir"
+done
+
+for pkg in $selected_pkgs; do
+    for archive in "$outdir/packages/$pkg-"[0-9]*.pkg; do
+        [ -f "$archive" ] || continue
+        [ "$archive" = "$outdir/packages/$pkg-$pkg_version.pkg" ] || rm -f "$archive"
+    done
 done
 
 if [ "$build_repo" = yes ]; then

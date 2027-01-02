@@ -516,7 +516,7 @@ impl BootBackend for FreeBSDBackend {
             println!("Not on FreeBSD: would execute:");
             println!("  /sbin/sysctl hw.model hw.ncpu hw.machine hw.machine_arch");
             println!("\nSample output:");
-            println!("hw.model: Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz");
+            println!("hw.model: Example CPU");
             println!("hw.ncpu: 8");
             println!("hw.machine: amd64");
             println!("hw.machine_arch: amd64");

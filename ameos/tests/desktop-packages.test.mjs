@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const packageLib = path.join(source, 'scripts/desktop-packages-lib.sh');
 const tmpRoot = fs.realpathSync(os.tmpdir());
 const temp = fs.mkdtempSync(path.join(tmpRoot, 'ameos-desktop-pkg-test-'));
 const shell = process.env.AMEOS_SH || (process.platform === 'win32'
@@ -110,6 +111,7 @@ try {
     fs.mkdirSync(path.join(badRepo, 'ameos/packages'), { recursive: true });
     fs.copyFileSync(path.join(source, 'scripts/stage-desktop-packages.sh'),
       path.join(badRepo, 'ameos/scripts/stage-desktop-packages.sh'));
+    fs.copyFileSync(packageLib, path.join(badRepo, 'ameos/scripts/desktop-packages-lib.sh'));
     fs.copyFileSync(path.join(source, 'profiles/desktop-amd64.conf'),
       path.join(badRepo, 'ameos/profiles/desktop-amd64.conf'));
     fs.writeFileSync(path.join(badRepo, 'ameos/packages/desktop-amd64.pkglist'), '-n\nwayfire\n');
@@ -131,6 +133,7 @@ try {
       fs.mkdirSync(path.join(testRepoRoot, 'ameos/packages'), { recursive: true });
       fs.copyFileSync(path.join(source, 'scripts/stage-desktop-packages.sh'),
         path.join(testRepoRoot, 'ameos/scripts/stage-desktop-packages.sh'));
+      fs.copyFileSync(packageLib, path.join(testRepoRoot, 'ameos/scripts/desktop-packages-lib.sh'));
       fs.copyFileSync(path.join(source, 'packages/desktop-amd64.pkglist'),
         path.join(testRepoRoot, 'ameos/packages/desktop-amd64.pkglist'));
       fs.writeFileSync(path.join(testRepoRoot, 'ameos/profiles/desktop-amd64.conf'),
@@ -205,6 +208,7 @@ rquery)
   echo "pkg-2.9.4"
   ;;
 repo)
+  [ -s "$2" ]
   mkdir -p "$1"
   printf 'fake-catalog\\n' > "$1/packagesite.pkg"
   printf 'version = 2;\\n' > "$1/meta.conf"
@@ -248,7 +252,9 @@ esac
     assert.match(manifestTxt, /profile=desktop-amd64/);
     assert.ok(manifestTxt.includes(`pkg_abi=${testAbi}`));
     assert.match(manifestTxt, /pkg_bootstrap=Hashed\/pkg-2\.9\.4~2\$xgeu1xbn\.pkg/);
-    assert.match(manifestTxt, /Hashed\/wayfire-1\.0~abcd1234\.pkg/);
+    assert.match(manifestTxt, /[0-9a-f]{64}  Hashed\/wayfire-1\.0~abcd1234\.pkg/);
+    assert.match(fs.readFileSync(path.join(stagedDir, 'repos/AmeOS-offline.conf'), 'utf8'), /signature_type: "pubkey"/);
+    assert.equal(fs.existsSync(path.join(stagedDir, 'pkg-repo.key')), false);
     const log = fs.readFileSync(pkgLog, 'utf8');
     assert.match(log, /INSTALL_AS_USER=yes/);
     assert.match(log, /fetch -y -d -s -o .* -- pkg /);
@@ -268,17 +274,29 @@ esac
     });
     assert.notEqual(badVr.status, 0);
     assert.match(badVr.stderr, /missing package archive for: seatd/);
+    fs.writeFileSync(path.join(brokenRepo, testAbi, 'All/Hashed/seatd-1.0~abcd1234.pkg'), 'modified archive');
+    const modified = run([stageExecScript, '--verify', '--destdir', posix(brokenRepo)], {
+      env: { AMEOS_TEST_BIN: posix(bin) },
+    });
+    assert.notEqual(modified.status, 0);
+    assert.match(modified.stderr, /archive inventory or checksum mismatch/);
   });
 
   // ── Simulated bsdinstall post-configure (offline staged repo + overlay) ────
   const fakeChroot = path.join(bin, 'fake-chroot');
   const chrootLog = path.join(temp, 'chroot.log');
   const targetPkgLog = path.join(temp, 'target-pkg-static.log');
+  fakeTool('mount', '[ "$1 $2 $3 $4" = "-t nullfs -o ro" ]; [ -d "$5" ]; touch "$6/mounted"');
+  fakeTool('umount', 'rm "$1/mounted"');
   fs.writeFileSync(fakeChroot, `#!/bin/sh
 set -eu
 target=$1
 shift
 printf '%s|%s\\n' "$target" "$*" >> "$AMEOS_CHROOT_LOG"
+if [ "$4" = /usr/local/sbin/pkg-static ]; then
+  shift 4
+  AMEOS_TEST_TARGET="$target" exec "$target/usr/local/sbin/pkg-static" "$@"
+fi
 rel_pkg=
 for arg do
   case "$arg" in /tmp/*/pkg.pkg) rel_pkg=$arg ;; esac
@@ -294,12 +312,11 @@ if [ "\${AMEOS_FAIL_INSTALL:-no}" = yes ]; then
   echo "simulated offline pkg install failure" >&2
   exit 42
 fi
-rootdir=
+rootdir=$AMEOS_TEST_TARGET
 repos_dir=
 is_install=no
 while [ "$#" -gt 0 ]; do
   case "$1" in
-  --rootdir) rootdir=$2; shift 2 ;;
   -o)
     case "$2" in REPOS_DIR=*) repos_dir=\${2#REPOS_DIR=} ;; esac
     shift 2
@@ -308,7 +325,11 @@ while [ "$#" -gt 0 ]; do
   *) shift ;;
   esac
 done
-[ -n "$repos_dir" ] && [ -f "$repos_dir/AmeOS-offline.conf" ] || { echo "missing offline repo conf" >&2; exit 31; }
+conf="$rootdir$repos_dir/AmeOS-offline.conf"
+[ -n "$repos_dir" ] && [ -f "$conf" ] || { echo "missing chroot offline repo conf" >&2; exit 31; }
+grep -q 'signature_type: "pubkey"' "$conf"
+[ -s "$rootdir$repos_dir/../pkg-repo.pub" ]
+[ -f "$rootdir$repos_dir/../media/mounted" ]
 if [ "$is_install" = yes ]; then
   mkdir -p "$rootdir/usr/local/etc/rc.d"
   printf '#!/bin/sh\\n' > "$rootdir/usr/local/etc/rc.d/seatd"
@@ -330,6 +351,7 @@ chmod 755 "$target/usr/local/sbin/pkg-static"
   const tarRes = run(['-c', `tar -cf "${posix(path.join(mediaDir, 'overlay.tar'))}" -C "${posix(overlaySrc)}" .`]);
   assert.equal(tarRes.status, 0, tarRes.stderr);
   fs.copyFileSync(path.join(source, 'scripts/install-desktop-packages.sh'), path.join(mediaDir, 'install-desktop-packages.sh'));
+  fs.copyFileSync(packageLib, path.join(mediaDir, 'desktop-packages-lib.sh'));
   fs.copyFileSync(path.join(source, 'packages/desktop-amd64.pkglist'), path.join(mediaDir, 'desktop-amd64.pkglist'));
   fs.writeFileSync(path.join(mediaDir, 'profile.env'),
     `AMEOS_PROFILE=desktop-amd64\nAMEOS_VERSION=0.3-dev\nPKG_ABI=${testAbi}\nPKG_REPO_BRANCH=latest\nSTAGED_PACKAGES=yes\n`);
@@ -339,6 +361,7 @@ chmod 755 "$target/usr/local/sbin/pkg-static"
     const standalone = path.join(temp, 'standalone-install');
     fs.mkdirSync(standalone);
     fs.copyFileSync(path.join(source, 'scripts/install-desktop-packages.sh'), path.join(standalone, 'install-desktop-packages.sh'));
+    fs.copyFileSync(packageLib, path.join(standalone, 'desktop-packages-lib.sh'));
     fs.copyFileSync(path.join(source, 'packages/desktop-amd64.pkglist'), path.join(standalone, 'desktop-amd64.pkglist'));
     const targetOffline = path.join(temp, 'target-auto-abi');
     fs.mkdirSync(targetOffline);
@@ -379,10 +402,12 @@ chmod 755 "$target/usr/local/sbin/pkg-static"
     assert.equal(fs.existsSync(path.join(targetRoot, 'etc/pkg/AmeOS.conf')), true);
     assert.equal(fs.existsSync(path.join(targetRoot, 'usr/local/share/ameos/desktop-amd64.pkglist')), true);
     assert.equal(fs.existsSync(path.join(targetRoot, 'usr/local/share/ameos/install-desktop-packages.sh')), true);
-    // rc.conf.local must preserve bsdinstall hostname/ntpd/zfs/syslogd_flags while keeping AmeOS defaults
+    assert.equal(fs.existsSync(path.join(targetRoot, 'usr/local/share/ameos/desktop-packages-lib.sh')), true);
+    // NTP defaults are retained when the installer made no explicit choice.
     const rcLocal = fs.readFileSync(path.join(targetRoot, 'etc/rc.conf.local'), 'utf8');
     assert.doesNotMatch(rcLocal, /hostname/);
-    assert.doesNotMatch(rcLocal, /ntpd_enable/);
+    assert.match(rcLocal, /ntpd_enable="YES"/);
+    assert.match(rcLocal, /ntpd_flags="-g"/);
     assert.doesNotMatch(rcLocal, /zfs_enable/);
     assert.doesNotMatch(rcLocal, /syslogd_flags/);
     assert.match(rcLocal, /osrelease_enable="NO"/);
@@ -400,7 +425,7 @@ chmod 755 "$target/usr/local/sbin/pkg-static"
     // Persistent log created
     assert.equal(fs.existsSync(path.join(targetRoot, 'var/log/ameos-post-configure.log')), true);
     const targetCalls = fs.readFileSync(targetPkgLog, 'utf8');
-    assert.match(targetCalls, /--rootdir .* install --yes --no-repo-update -- .*wayfire.*seatd/);
+    assert.match(targetCalls, /REPOS_DIR=\/tmp\/.* install --yes --no-repo-update -- .*wayfire.*seatd/);
   });
 
   check('bsdinstall-post-configure.sh surfaces failures via installer dialog and persistent log', () => {
@@ -450,6 +475,19 @@ chmod 755 "$target/usr/local/sbin/pkg-static"
     assert.match(r.stdout, /no offline package repo staged/);
     assert.equal(fs.existsSync(path.join(targetRoot, 'etc/os-release')), true);
     assert.equal(fs.existsSync(path.join(targetRoot, 'usr/local/share/ameos/install-desktop-packages.sh')), true);
+  });
+
+  check('bsdinstall rejects malformed ABI metadata or missing advertised packages', () => {
+    const incomplete = path.join(temp, 'media-incomplete');
+    const target = path.join(temp, 'target-incomplete');
+    fs.mkdirSync(incomplete);
+    fs.mkdirSync(target);
+    for (const [abi, reason] of [['', /invalid PKG_ABI/], ['..', /invalid PKG_ABI/], [testAbi, /missing staged package repo/]]) {
+      fs.writeFileSync(path.join(incomplete, 'profile.env'), `STAGED_PACKAGES=yes\nPKG_ABI=${abi}\n`);
+      const r = run([postScript, posix(target)], { env: { AMEOS_MEDIA_DIR: posix(incomplete) } });
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, reason);
+    }
   });
 
   console.log(`\n${passed} desktop package checks passed.`);
